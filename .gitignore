@@ -1,0 +1,28 @@
+# Local data and environments
+data/
+env/
+
+# Downloaded model weights and checkpoints
+code/TexFit/checkpoints/
+code/TexFit/sd-model-finetuned/
+code/TexFit/experiments/region_gen/
+*.pth
+*.pt
+*.ckpt
+*.bin
+*.safetensors
+
+# Generated project artifacts
+outputs/
+proposal/
+
+# Python and tool caches
+__pycache__/
+*.py[cod]
+.cache/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+
+# Preserve the original clone metadata locally without nesting it in this repo.
+code/TexFit/.git/
