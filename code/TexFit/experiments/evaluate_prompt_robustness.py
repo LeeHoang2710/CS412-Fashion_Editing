@@ -97,7 +97,7 @@ def main():
     model.decoder.eval()
     device = model.device
 
-    result_path = output_dir / 'prompt_robustness_results.jsonl'
+    result_path = output_dir / 'prompt-robustness-results.jsonl'
     accum = defaultdict(list)
     category_accum = defaultdict(lambda: defaultdict(list))
 
@@ -152,7 +152,7 @@ def main():
             for variant, categories in category_accum.items()
         },
     }
-    (output_dir / 'prompt_robustness_summary.json').write_text(json.dumps(summary, indent=2))
+    (output_dir / 'prompt-robustness-summary.json').write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
 
 
