@@ -15,6 +15,7 @@ code/TexFit/experiments/region_gen/
 # Generated project artifacts
 outputs/
 proposal/
+results/**/*.log
 
 # Python and tool caches
 __pycache__/
