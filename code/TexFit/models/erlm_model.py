@@ -5,10 +5,11 @@ from collections import OrderedDict
 import mmcv
 import numpy as np
 import torch
+import torch.nn.functional as F
 import clip
 import os
 
-from models.archs.fcn_arch import FCNHead
+from models.archs.fcn_arch import FCNHead, MultiScaleResidualHead
 from models.archs.unet_arch import AttrUNet
 from models.losses.accuracy import accuracy
 from models.losses.cross_entropy_loss import CrossEntropyLoss
@@ -34,6 +35,9 @@ class ERLM():
 
         clip_model, _ = clip.load('ViT-B/32', device=torch.device("cpu"))
         self.clip = clip_model.to(self.device)
+        self.clip.eval()
+        for parameter in self.clip.parameters():
+            parameter.requires_grad_(False)
         self.encoder = AttrUNet(
             in_channels=opt['encoder_in_channels'], attr_embedding=opt['text_embedding_dim']).to(self.device)
         self.decoder = FCNHead(
@@ -46,6 +50,9 @@ class ERLM():
             num_classes=opt['fc_num_classes'],
             align_corners=opt['fc_align_corners'],
         ).to(self.device)
+        self.refinement_head = (
+            MultiScaleResidualHead().to(self.device)
+            if opt.get('use_multiscale_refinement', False) else None)
 
         self.init_training_settings()
         self.palette = [[0, 0, 0], [255, 255, 255]]
@@ -59,6 +66,8 @@ class ERLM():
         for v in self.decoder.parameters():
             if v.requires_grad:
                 optim_params.append(v)
+        if self.refinement_head is not None:
+            optim_params.extend(self.refinement_head.parameters())
         # set up optimizers
         self.optimizer = torch.optim.Adam(
             optim_params,
@@ -66,6 +75,41 @@ class ERLM():
             weight_decay=self.opt['weight_decay'])
         self.log_dict = OrderedDict()
         self.entropy_loss = CrossEntropyLoss().to(self.device)
+        self.dice_weight = float(self.opt.get('dice_weight') or 0)
+        self.boundary_weight = float(self.opt.get('boundary_weight') or 0)
+        self.use_amp = bool(self.opt.get('amp')) and self.device.type == 'cuda'
+        self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
+
+    def predict_logits(self, image, text_embedding):
+        features = self.encoder(image, text_embedding)
+        logits = self.decoder(features)
+        if self.refinement_head is not None:
+            logits = logits + self.refinement_head(features)
+        return logits
+
+    def segmentation_loss(self, logits, mask):
+        ce = F.cross_entropy(logits, mask)
+        loss = ce
+        metrics = {'loss_ce': ce.detach()}
+        if self.dice_weight:
+            foreground = logits.float().softmax(dim=1)[:, 1]
+            target = mask.float()
+            intersection = (foreground * target).sum(dim=(1, 2))
+            denominator = foreground.sum(dim=(1, 2)) + target.sum(dim=(1, 2))
+            dice = 1 - ((2 * intersection + 1) / (denominator + 1)).mean()
+            loss = loss + self.dice_weight * dice
+            metrics['loss_dice'] = dice.detach()
+        if self.boundary_weight:
+            target = mask.float().unsqueeze(1)
+            dilated = F.max_pool2d(target, 3, stride=1, padding=1)
+            eroded = -F.max_pool2d(-target, 3, stride=1, padding=1)
+            boundary = (dilated - eroded).squeeze(1)
+            pixel_ce = F.cross_entropy(logits, mask, reduction='none')
+            edge_ce = (pixel_ce * boundary).sum() / boundary.sum().clamp_min(1)
+            loss = loss + self.boundary_weight * edge_ce
+            metrics['loss_boundary'] = edge_ce.detach()
+        metrics['loss_total'] = loss.detach()
+        return loss, metrics
 
     def feed_data(self, data):
         self.image = data['image'].to(self.device)
@@ -78,21 +122,23 @@ class ERLM():
     def optimize_parameters(self):
         self.encoder.train()
         self.decoder.train()
-
-        self.text_enc = self.encoder(self.image, self.text)
-        self.seg_logits = self.decoder(self.text_enc)
-
-        loss = self.entropy_loss(self.seg_logits, self.mask)
+        if self.refinement_head is not None:
+            self.refinement_head.train()
 
         self.optimizer.zero_grad()
-        loss.backward()
-        self.optimizer.step()
-
-        self.log_dict['loss_total'] = loss
+        with torch.cuda.amp.autocast(enabled=self.use_amp):
+            self.seg_logits = self.predict_logits(self.image, self.text)
+            loss, metrics = self.segmentation_loss(self.seg_logits, self.mask)
+        self.scaler.scale(loss).backward()
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
+        self.log_dict.update(metrics)
 
     def inference(self, data_loader, save_dir):
         self.encoder.eval()
         self.decoder.eval()
+        if self.refinement_head is not None:
+            self.refinement_head.eval()
 
         acc = 0
         num = 0
@@ -107,8 +153,7 @@ class ERLM():
             num += image.size(0)
             with torch.no_grad():
                 text_embedding = self.clip.encode_text(text_inputs)
-                text_enc = self.encoder(image, text_embedding)
-                seg_logits = self.decoder(text_enc)
+                seg_logits = self.predict_logits(image, text_embedding)
             seg_pred = seg_logits.argmax(dim=1)
             acc += accuracy(seg_logits, mask)
             palette_label = self.palette_result(mask.cpu().numpy())
@@ -122,7 +167,40 @@ class ERLM():
 
         self.encoder.train()
         self.decoder.train()
+        if self.refinement_head is not None:
+            self.refinement_head.train()
         return (acc / num).item()
+
+    def evaluate_iou(self, data_loader):
+        """Evaluate pair IoU without saving thousands of preview images."""
+        self.encoder.eval()
+        self.decoder.eval()
+        if self.refinement_head is not None:
+            self.refinement_head.eval()
+        category_scores = {}
+        total_iou = 0.0
+        count = 0
+        with torch.no_grad():
+            for data in data_loader:
+                image = data['image'].to(self.device)
+                mask = data['mask'].to(self.device).bool()
+                tokens = clip.tokenize(data['text']).to(self.device)
+                logits = self.predict_logits(image, self.clip.encode_text(tokens))
+                pred = logits.argmax(dim=1).bool()
+                intersection = (pred & mask).flatten(1).sum(dim=1)
+                union = (pred | mask).flatten(1).sum(dim=1)
+                ious = torch.where(union > 0, intersection.float() / union, 1.0)
+                for category, iou in zip(data['category'], ious.tolist()):
+                    total_iou += iou
+                    count += 1
+                    category_scores.setdefault(category, []).append(iou)
+        small = [category_scores[c] for c in ('belt', 'bag', 'glasses', 'sunglasses')
+                 if c in category_scores]
+        return {
+            'pair_iou': total_iou / count,
+            'category_iou': sum(sum(v) / len(v) for v in category_scores.values()) / len(category_scores),
+            'small_iou': sum(sum(v) / len(v) for v in small) / len(small) if small else 0.0,
+        }
 
     def get_current_log(self):
         return self.log_dict
@@ -171,6 +249,8 @@ class ERLM():
         save_dict = {}
         save_dict['encoder'] = self.encoder.state_dict()
         save_dict['decoder'] = self.decoder.state_dict()
+        if self.refinement_head is not None:
+            save_dict['refinement_head'] = self.refinement_head.state_dict()
 
         torch.save(save_dict, save_path)
 
@@ -185,6 +265,12 @@ class ERLM():
         self.decoder.load_state_dict(
             checkpoint['decoder'], strict=True)
         self.decoder.eval()
+        if self.refinement_head is not None:
+            if 'refinement_head' in checkpoint:
+                self.refinement_head.load_state_dict(checkpoint['refinement_head'])
+            self.refinement_head.eval()
+        elif 'refinement_head' in checkpoint:
+            raise ValueError('Checkpoint has a refinement head; enable use_multiscale_refinement.')
 
     def palette_result(self, result):
         seg = result[0]

@@ -29,11 +29,14 @@ def main():
     parser.add_argument('--output_path', type=str, help='Saving path to the edited image.', required=True)
     parser.add_argument('--text_prompt', type=str, help='The editing text prompt.', required=True)
     parser.add_argument('--erlm_model_path', type=str, help='Path to ERLM model.', required=True)
+    parser.add_argument('--erlm_multiscale', action='store_true',
+                        help='Load the multi-scale residual head from an improved ERLM checkpoint.')
     parser.add_argument('--texfit_model_path', type=str, help='Path to TexFit model.', required=True)
     parser.add_argument('--num_inference_steps', type=int, default=50, help='Diffusion steps; use a small value for a smoke test.')
     args = parser.parse_args()
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
+    opt['use_multiscale_refinement'] = args.erlm_multiscale
 
     # convert to NoneDict, which returns None for missing keys
     opt = dict_to_nonedict(opt)
@@ -54,8 +57,7 @@ def main():
 
     with torch.no_grad():
         text_embedding = model.clip.encode_text(text_inputs)
-        text_enc = model.encoder(img, text_embedding)
-        seg_logits = model.decoder(text_enc)
+        seg_logits = model.predict_logits(img, text_embedding)
     seg_pred = seg_logits.argmax(dim=1)
     seg_pred = seg_pred.cpu().numpy()[0]
     seg_img = Image.fromarray(np.uint8(seg_pred * 255))

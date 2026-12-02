@@ -10,12 +10,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import clip
+import cv2
 import numpy as np
 import torch
 from PIL import Image
 
 from models import create_model
-from pipeline import load_image
 from utils.options import dict_to_nonedict, parse
 
 
@@ -24,6 +24,13 @@ CLOTH_TYPES = [
     'pants', 'shorts', 'trousers', 'skirt', 'lower clothing', 'outer clothing',
     'dress', 'rompers', 'belt', 'sunglasses', 'glasses', 'bag',
 ]
+
+
+def load_image(path):
+    with Image.open(path) as image:
+        width, height = image.size
+        image = image.resize((width // 2, height // 2), Image.Resampling.NEAREST)
+        return np.asarray(image).transpose(2, 0, 1).astype(np.float32)
 
 
 def category_from_text(text):
@@ -47,8 +54,15 @@ def prompt_variants(text, category):
 def scores(gt, pred):
     intersection = np.logical_and(gt, pred).sum()
     union = np.logical_or(gt, pred).sum()
+    # Three-pixel inner boundary band at the 256x512 evaluation resolution.
+    kernel = np.ones((7, 7), dtype=np.uint8)
+    gt_edge = gt & ~cv2.erode(gt.astype(np.uint8), kernel).astype(bool)
+    pred_edge = pred & ~cv2.erode(pred.astype(np.uint8), kernel).astype(bool)
+    edge_union = np.logical_or(gt_edge, pred_edge).sum()
     return {
         'iou': float(intersection / union) if union else 1.0,
+        'boundary_iou': float(np.logical_and(gt_edge, pred_edge).sum() / edge_union)
+        if edge_union else 1.0,
         'precision': float(intersection / pred.sum()) if pred.sum() else 0.0,
         'recall': float(intersection / gt.sum()) if gt.sum() else 0.0,
         'pred_area_fraction': float(pred.mean()),
@@ -67,6 +81,8 @@ def main():
     parser.add_argument('--batch_size', type=int, default=16)
     parser.add_argument('--max_images', type=int, default=0)
     parser.add_argument('--variant_names', default='exact_dataset_prompt,category_only,natural_instruction')
+    parser.add_argument('--multiscale', action='store_true',
+                        help='Enable the residual head when evaluating an improved checkpoint.')
     args = parser.parse_args()
     requested_variants = [name.strip() for name in args.variant_names.split(',') if name.strip()]
 
@@ -91,6 +107,7 @@ def main():
 
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
+    opt['use_multiscale_refinement'] = args.multiscale
     model = create_model(dict_to_nonedict(opt))
     model.load_network()
     model.encoder.eval()
@@ -118,8 +135,7 @@ def main():
                 text_inputs = clip.tokenize(texts).to(device)
                 with torch.no_grad():
                     text_embedding = model.clip.encode_text(text_inputs)
-                    text_enc = model.encoder(image_tensor, text_embedding)
-                    seg_logits = model.decoder(text_enc)
+                    seg_logits = model.predict_logits(image_tensor, text_embedding)
                 predictions = seg_logits.argmax(dim=1).cpu().numpy() > 0
 
                 for row, gt, pred in zip(batch_records, gt_masks, predictions):
@@ -152,6 +168,17 @@ def main():
             for variant, categories in category_accum.items()
         },
     }
+    summary['category_mean_iou'] = {
+        variant: round(float(np.mean([values['iou'] for values in categories.values()])), 5)
+        for variant, categories in summary['by_category'].items()
+    }
+    summary['small_category_mean_iou'] = {}
+    for variant, categories in summary['by_category'].items():
+        values = [categories[category]['iou']
+                  for category in ('belt', 'bag', 'glasses', 'sunglasses')
+                  if category in categories]
+        summary['small_category_mean_iou'][variant] = (
+            round(float(np.mean(values)), 5) if values else None)
     (output_dir / 'prompt-robustness-summary.json').write_text(json.dumps(summary, indent=2))
     print(json.dumps(summary, indent=2))
 

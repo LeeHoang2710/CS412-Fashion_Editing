@@ -22,7 +22,11 @@ def check_cloth_type(text):
 
 class DFMMSpotlight(data.Dataset):
 
-    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2):
+    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2,
+                 text_mode='category_random'):
+        if text_mode not in ('category_random', 'original'):
+            raise ValueError(f'Unknown text_mode: {text_mode}')
+        self.text_mode = text_mode
         self._mask_path = mask_dir
         self._image_path = img_dir
         self._mask_fnames = []
@@ -79,7 +83,7 @@ class DFMMSpotlight(data.Dataset):
         mask = self._load_mask(index)
         image = self._load_image(index)
         text_info = self._cloth_texts[index]
-        if text_info['type']:
+        if self.text_mode == 'category_random' and text_info['type']:
             text = choice(list(self._cloth_text_groups[text_info['type']]))
         else:
             text = text_info['text']
@@ -92,6 +96,7 @@ class DFMMSpotlight(data.Dataset):
             'mask': mask,
             'image': image,
             'text': text,
+            'category': text_info['type'],
             'mask_name': self._mask_fnames[index],
             'img_name': self._image_fnames[index]
         }

@@ -231,6 +231,37 @@ class FCNHead(BaseDecodeHead):
         return output
 
 
+class MultiScaleResidualHead(nn.Module):
+    """Small checkpoint-compatible correction to the original FCN logits.
+
+    AttrUNet returns [bottleneck, dec4, dec3, dec2, dec1]. The final
+    convolution starts at zero, so adding this head initially changes no
+    predictions from the released ERLM checkpoint.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.dec3_proj = nn.Conv2d(256, 16, kernel_size=1)
+        self.dec2_proj = nn.Conv2d(128, 16, kernel_size=1)
+        self.fuse = nn.Sequential(
+            nn.Conv2d(64 + 16 + 16, 32, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(32, 2, kernel_size=1),
+        )
+        nn.init.zeros_(self.fuse[-1].weight)
+        nn.init.zeros_(self.fuse[-1].bias)
+
+    def forward(self, decoder_features):
+        target_size = decoder_features[-1].shape[-2:]
+        dec3 = F.interpolate(
+            self.dec3_proj(decoder_features[2]), size=target_size,
+            mode='bilinear', align_corners=False)
+        dec2 = F.interpolate(
+            self.dec2_proj(decoder_features[3]), size=target_size,
+            mode='bilinear', align_corners=False)
+        return self.fuse(torch.cat((decoder_features[-1], dec2, dec3), dim=1))
+
+
 class MultiHeadFCNHead(nn.Module):
     """Fully Convolution Networks for Semantic Segmentation.
 
