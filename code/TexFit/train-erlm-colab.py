@@ -7,6 +7,7 @@ from pathlib import Path
 
 import torch
 from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
+from tqdm.auto import tqdm
 
 from dataset.dfmm_spotlight import DFMMSpotlight
 from models import create_model
@@ -127,10 +128,21 @@ def main():
     history = []
     for epoch in range(args.epochs):
         lr = model.update_learning_rate(epoch)
-        for batch in train_loader:
+        train_progress = tqdm(
+            train_loader, desc=f'{args.variant} train {epoch + 1}/{args.epochs}',
+            unit='batch', dynamic_ncols=True)
+        for step, batch in enumerate(train_progress, start=1):
             model.feed_data(batch)
             model.optimize_parameters()
-        metrics = model.evaluate_iou(val_loader)
+            if step == 1 or step % 25 == 0 or step == len(train_loader):
+                losses = model.get_current_log()
+                train_progress.set_postfix(
+                    {name.removeprefix('loss_'): f'{float(value):.4f}'
+                     for name, value in losses.items()}, refresh=False)
+        val_progress = tqdm(
+            val_loader, desc=f'{args.variant} val {epoch + 1}/{args.epochs}',
+            unit='batch', dynamic_ncols=True, leave=False)
+        metrics = model.evaluate_iou(val_progress)
         record = {'epoch': epoch + 1, 'lr': lr, **metrics}
         history.append(record)
         print(json.dumps(record), flush=True)
