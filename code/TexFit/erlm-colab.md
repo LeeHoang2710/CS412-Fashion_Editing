@@ -1,8 +1,31 @@
-# ERLM boundary refinement on Google Colab
+# ERLM experiments on Google Colab
 
-For the proposal-faithful C1+C2+C3 implementation, see
-[q3-full-colab.md](q3-full-colab.md). This page documents the earlier
-lightweight `boundary` variant and the shared Colab setup.
+## Current method: full Q3 edges (`q3_full`)
+
+Our current ERLM improvement implements all three core Q3 modules from the
+proposal. It loads the released ERLM checkpoint and fine-tunes Stage I; the
+TexFit diffusion model in Stage II stays fixed.
+
+1. **C1, multi-scale head:** combine Dec1-Dec4 features for the mask and add
+   deep supervision to Dec2-Dec4. This gives the mask both fine detail and
+   wider garment context.
+2. **C2, PointRend:** start from a 1/4-resolution mask and re-predict 2,048
+   uncertain points at each of two upsampling steps. The point MLP reads the
+   coarse mask, Dec1 feature, RGB, and prompt embedding.
+3. **C3, boundary branch:** predict a three-pixel garment contour, feed its
+   features into the mask head, use its prediction when sampling training
+   points, and train with Lovasz, contour BCE + Dice, point, and auxiliary
+   losses. This explicitly targets edges and thin items.
+
+Use `--variant q3_full` in Colab. Follow [q3-full-colab.md](q3-full-colab.md)
+for the exact pilot, training, and evaluation commands. The optional native
+512x1024 PointRend step is not enabled.
+
+## Earlier lightweight boundary experiment
+
+The `boundary` variant below is an earlier, smaller experiment. It is separate
+from the current `q3_full` method. The shared Colab setup on this page applies
+to both variants.
 
 This experiment focuses on one Q3 direction: an explicit boundary refiner.
 The released ERLM encoder and classifier are frozen. A small new head reads
