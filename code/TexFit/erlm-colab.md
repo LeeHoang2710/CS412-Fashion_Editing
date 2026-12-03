@@ -1,5 +1,9 @@
 # ERLM boundary refinement on Google Colab
 
+For the proposal-faithful C1+C2+C3 implementation, see
+[q3-full-colab.md](q3-full-colab.md). This page documents the earlier
+lightweight `boundary` variant and the shared Colab setup.
+
 This experiment focuses on one Q3 direction: an explicit boundary refiner.
 The released ERLM encoder and classifier are frozen. A small new head reads
 their mask prediction, final decoder features, and RGB; it predicts a mask

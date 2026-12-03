@@ -1,4 +1,4 @@
-"""Train a targeted Q3 boundary refiner on top of the frozen ERLM."""
+"""Train baseline, lightweight boundary, or proposal-faithful full Q3 ERLM."""
 
 import argparse
 import json
@@ -44,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data_root', required=True, type=Path)
     parser.add_argument('--checkpoint', required=True, type=Path)
-    parser.add_argument('--variant', choices=('baseline', 'boundary'),
+    parser.add_argument('--variant', choices=('baseline', 'boundary', 'q3_full'),
                         default='boundary')
     parser.add_argument('--output_dir', type=Path, default=Path('experiments/erlm_colab'))
     parser.add_argument('--opt', default='configs/region_gen.yml')
@@ -52,7 +52,7 @@ def main():
     parser.add_argument('--batch_size', type=int, default=2)
     parser.add_argument('--num_workers', type=int, default=2)
     parser.add_argument('--lr', type=float, default=None,
-                        help='Default: 1e-5 for baseline, 1e-4 for boundary head.')
+                        help='Default: 1e-5 for baseline/full Q3, 1e-4 for boundary-only head.')
     parser.add_argument('--val_fraction', type=float, default=0.05)
     parser.add_argument('--train_fraction', type=float, default=1.0,
                         help='Image-level fraction of the remaining training split for a quick pilot.')
@@ -82,9 +82,12 @@ def main():
     opt.update({
         'pretrained_model_path': str(args.checkpoint),
         'use_boundary_refinement': args.variant == 'boundary',
+        'use_q3_full': args.variant == 'q3_full',
         'freeze_base': args.variant == 'boundary',
         'dice_weight': 0.5 if args.variant == 'boundary' else 0.0,
-        'boundary_weight': 0.2 if args.variant == 'boundary' else 0.0,
+        'boundary_weight': 0.2 if args.variant in ('boundary', 'q3_full') else 0.0,
+        'lovasz_weight': 0.2 if args.variant == 'q3_full' else 0.0,
+        'point_weight': 1.0 if args.variant == 'q3_full' else 0.0,
         'amp': True,
         'lr': args.lr if args.lr is not None else (1e-4 if args.variant == 'boundary' else 1e-5),
         'lr_decay': 'cos',
@@ -119,7 +122,7 @@ def main():
     model.load_network()
     trainable_parameters = sum(
         parameter.numel()
-        for module in (model.encoder, model.decoder, model.refinement_head)
+        for module in (model.encoder, model.decoder, model.refinement_head, model.q3_head)
         if module is not None
         for parameter in module.parameters() if parameter.requires_grad)
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -157,7 +160,8 @@ def main():
             val_loader, desc=f'{args.variant} val {epoch + 1}/{args.epochs}',
             unit='batch', dynamic_ncols=True, leave=False)
         metrics = model.evaluate_iou(val_progress)
-        selection_metric = 'small_iou' if args.variant == 'boundary' else 'category_iou'
+        selection_metric = ('small_iou' if args.variant in ('boundary', 'q3_full')
+                            else 'category_iou')
         record = {'epoch': epoch + 1, 'lr': lr,
                   'selection_metric': selection_metric, **metrics}
         history.append(record)

@@ -31,12 +31,15 @@ def main():
     parser.add_argument('--erlm_model_path', type=str, help='Path to ERLM model.', required=True)
     parser.add_argument('--erlm_boundary_refinement', action='store_true',
                         help='Load the boundary refiner from an improved ERLM checkpoint.')
+    parser.add_argument('--erlm_q3_full', action='store_true',
+                        help='Load C1+C2+C3 and PointRend from a full-Q3 checkpoint.')
     parser.add_argument('--texfit_model_path', type=str, help='Path to TexFit model.', required=True)
     parser.add_argument('--num_inference_steps', type=int, default=50, help='Diffusion steps; use a small value for a smoke test.')
     args = parser.parse_args()
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
     opt['use_boundary_refinement'] = args.erlm_boundary_refinement
+    opt['use_q3_full'] = args.erlm_q3_full
 
     # convert to NoneDict, which returns None for missing keys
     opt = dict_to_nonedict(opt)

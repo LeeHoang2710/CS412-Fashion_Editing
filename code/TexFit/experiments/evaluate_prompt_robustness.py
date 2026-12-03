@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -70,6 +71,13 @@ def scores(gt, pred):
     }
 
 
+def synchronize(device):
+    if device.type == 'cuda':
+        torch.cuda.synchronize(device)
+    elif device.type == 'mps' and hasattr(torch.mps, 'synchronize'):
+        torch.mps.synchronize()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--ann_file', required=True)
@@ -83,6 +91,8 @@ def main():
     parser.add_argument('--variant_names', default='exact_dataset_prompt,category_only,natural_instruction')
     parser.add_argument('--boundary_refinement', action='store_true',
                         help='Enable the boundary refiner when evaluating its checkpoint.')
+    parser.add_argument('--q3_full', action='store_true',
+                        help='Enable C1+C2+C3 and PointRend for a full-Q3 checkpoint.')
     args = parser.parse_args()
     requested_variants = [name.strip() for name in args.variant_names.split(',') if name.strip()]
 
@@ -108,6 +118,7 @@ def main():
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
     opt['use_boundary_refinement'] = args.boundary_refinement
+    opt['use_q3_full'] = args.q3_full
     model = create_model(dict_to_nonedict(opt))
     model.load_network()
     model.encoder.eval()
@@ -117,6 +128,8 @@ def main():
     result_path = output_dir / 'prompt-robustness-results.jsonl'
     accum = defaultdict(list)
     category_accum = defaultdict(lambda: defaultdict(list))
+    variant_seconds = defaultdict(float)
+    variant_counts = defaultdict(int)
 
     with result_path.open('w') as handle:
         for start in range(0, len(records), args.batch_size):
@@ -131,12 +144,17 @@ def main():
             image_tensor = torch.stack(images).to(device)
 
             for variant_name in requested_variants:
+                synchronize(device)
+                started = time.perf_counter()
                 texts = [row['variants'][variant_name] for row in batch_records]
                 text_inputs = clip.tokenize(texts).to(device)
                 with torch.no_grad():
                     text_embedding = model.clip.encode_text(text_inputs)
                     seg_logits = model.predict_logits(image_tensor, text_embedding)
                 predictions = seg_logits.argmax(dim=1).cpu().numpy() > 0
+                synchronize(device)
+                variant_seconds[variant_name] += time.perf_counter() - started
+                variant_counts[variant_name] += len(batch_records)
 
                 for row, gt, pred in zip(batch_records, gt_masks, predictions):
                     metric = scores(gt, pred)
@@ -168,6 +186,14 @@ def main():
             for variant, categories in category_accum.items()
         },
     }
+    summary['latency_ms_per_pair'] = {
+        variant: round(1000 * variant_seconds[variant] / variant_counts[variant], 3)
+        for variant in requested_variants if variant_counts[variant]
+    }
+    summary['erlm_parameters'] = sum(
+        parameter.numel() for module in (model.encoder, model.decoder,
+                                         model.refinement_head, model.q3_head)
+        if module is not None for parameter in module.parameters())
     summary['category_mean_iou'] = {
         variant: round(float(np.mean([values['iou'] for values in categories.values()])), 5)
         for variant, categories in summary['by_category'].items()

@@ -11,6 +11,7 @@ import clip
 import os
 
 from models.archs.fcn_arch import FCNHead, BoundaryRefinementHead
+from models.archs.q3_arch import Q3FullHead, lovasz_hinge
 from models.archs.unet_arch import AttrUNet
 from models.losses.accuracy import accuracy
 from models.losses.cross_entropy_loss import CrossEntropyLoss
@@ -55,6 +56,10 @@ class ERLM():
         self.refinement_head = (
             BoundaryRefinementHead().to(self.device)
             if opt.get('use_boundary_refinement', False) else None)
+        self.q3_head = (Q3FullHead(text_dim=opt['text_embedding_dim']).to(self.device)
+                        if opt.get('use_q3_full', False) else None)
+        if self.refinement_head is not None and self.q3_head is not None:
+            raise ValueError('Boundary-only and full Q3 heads cannot be enabled together.')
         if self.freeze_base:
             if self.refinement_head is None:
                 raise ValueError('freeze_base requires use_boundary_refinement')
@@ -77,15 +82,20 @@ class ERLM():
                 optim_params.append(v)
         if self.refinement_head is not None:
             optim_params.extend(self.refinement_head.parameters())
+        param_groups = [{'params': optim_params, 'lr_scale': 1.0}]
+        if self.q3_head is not None:
+            param_groups.append({'params': self.q3_head.parameters(), 'lr_scale': 10.0})
         # set up optimizers
         self.optimizer = torch.optim.Adam(
-            optim_params,
+            param_groups,
             self.opt['lr'],
             weight_decay=self.opt['weight_decay'])
         self.log_dict = OrderedDict()
         self.entropy_loss = CrossEntropyLoss().to(self.device)
         self.dice_weight = float(self.opt.get('dice_weight') or 0)
         self.boundary_weight = float(self.opt.get('boundary_weight') or 0)
+        self.lovasz_weight = float(self.opt.get('lovasz_weight') or 0)
+        self.point_weight = float(self.opt.get('point_weight') or 0)
         self.use_amp = bool(self.opt.get('amp')) and self.device.type == 'cuda'
         self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
 
@@ -98,6 +108,15 @@ class ERLM():
             correction, self.contour_logits = self.refinement_head(
                 image, features[-1], logits)
             logits = logits + correction
+        self.q3_aux_logits = None
+        self.q3_coarse_logits = None
+        if self.q3_head is not None:
+            logits, self.q3_coarse_logits, self.contour_logits, self.q3_aux_logits = (
+                self.q3_head(features, logits))
+            self.q3_fine_features = features[-1]
+            if not self.q3_head.training or not torch.is_grad_enabled():
+                logits = self.q3_head.refine_inference(
+                    logits, self.q3_coarse_logits, features[-1], image, text_embedding)
         return logits
 
     def segmentation_loss(self, logits, mask):
@@ -112,6 +131,11 @@ class ERLM():
             dice = 1 - ((2 * intersection + 1) / (denominator + 1)).mean()
             loss = loss + self.dice_weight * dice
             metrics['loss_dice'] = dice.detach()
+        if self.q3_head is not None and self.lovasz_weight:
+            margin = logits[:, 1] - logits[:, 0]
+            lovasz = lovasz_hinge(margin, mask)
+            loss = loss + self.lovasz_weight * lovasz
+            metrics['loss_lovasz'] = lovasz.detach()
         if self.boundary_weight:
             target = mask.float().unsqueeze(1)
             dilated = F.max_pool2d(target, 7, stride=1, padding=3)
@@ -124,8 +148,34 @@ class ERLM():
             pos_weight = (negatives / positives).clamp(min=1, max=20)
             contour_loss = F.binary_cross_entropy_with_logits(
                 self.contour_logits.float(), boundary, pos_weight=pos_weight)
+            if self.q3_head is not None:
+                probability = self.contour_logits.float().sigmoid()
+                intersection = (probability * boundary).sum(dim=(1, 2, 3))
+                denominator = (probability + boundary).sum(dim=(1, 2, 3))
+                edge_dice = 1 - ((2 * intersection + 1) / (denominator + 1)).mean()
+                contour_loss = contour_loss + edge_dice
+                metrics['loss_edge_dice'] = edge_dice.detach()
             loss = loss + self.boundary_weight * contour_loss
             metrics['loss_contour'] = contour_loss.detach()
+        if self.q3_head is not None:
+            coarse_target = F.interpolate(mask.float().unsqueeze(1),
+                                          size=self.q3_coarse_logits.shape[-2:],
+                                          mode='nearest').squeeze(1).long()
+            coarse_loss = F.cross_entropy(self.q3_coarse_logits, coarse_target)
+            loss = loss + 0.4 * coarse_loss
+            metrics['loss_coarse'] = coarse_loss.detach()
+            for index, (aux, weight) in enumerate(
+                    zip(self.q3_aux_logits, (0.4, 0.2, 0.1)), start=2):
+                downsampled = F.interpolate(mask.float().unsqueeze(1),
+                                            size=aux.shape[-2:], mode='nearest').squeeze(1).long()
+                aux_loss = F.cross_entropy(aux, downsampled)
+                loss = loss + weight * aux_loss
+                metrics[f'loss_aux{index}'] = aux_loss.detach()
+            point_loss = self.q3_head.training_points(
+                self.q3_coarse_logits, self.contour_logits, self.q3_fine_features,
+                self.image, self.text, mask)
+            loss = loss + self.point_weight * point_loss
+            metrics['loss_point'] = point_loss.detach()
         metrics['loss_total'] = loss.detach()
         return loss, metrics
 
@@ -146,6 +196,8 @@ class ERLM():
             self.decoder.train()
         if self.refinement_head is not None:
             self.refinement_head.train()
+        if self.q3_head is not None:
+            self.q3_head.train()
 
         self.optimizer.zero_grad()
         with torch.cuda.amp.autocast(enabled=self.use_amp):
@@ -157,12 +209,17 @@ class ERLM():
         self.log_dict.update(metrics)
         self.seg_logits = None
         self.contour_logits = None
+        self.q3_aux_logits = None
+        self.q3_coarse_logits = None
+        self.q3_fine_features = None
 
     def inference(self, data_loader, save_dir):
         self.encoder.eval()
         self.decoder.eval()
         if self.refinement_head is not None:
             self.refinement_head.eval()
+        if self.q3_head is not None:
+            self.q3_head.eval()
 
         acc = 0
         num = 0
@@ -194,6 +251,8 @@ class ERLM():
             self.decoder.train()
         if self.refinement_head is not None:
             self.refinement_head.train()
+        if self.q3_head is not None:
+            self.q3_head.train()
         return (acc / num).item()
 
     def evaluate_iou(self, data_loader):
@@ -202,6 +261,8 @@ class ERLM():
         self.decoder.eval()
         if self.refinement_head is not None:
             self.refinement_head.eval()
+        if self.q3_head is not None:
+            self.q3_head.eval()
         category_scores = {}
         total_iou = 0.0
         count = 0
@@ -268,7 +329,7 @@ class ERLM():
             raise ValueError('Unknown lr mode {}'.format(self.opt['lr_decay']))
         # set learning rate
         for param_group in self.optimizer.param_groups:
-            param_group['lr'] = lr
+            param_group['lr'] = lr * param_group.get('lr_scale', 1.0)
 
         return lr
 
@@ -282,6 +343,8 @@ class ERLM():
         if self.refinement_head is not None:
             save_dict['refinement_head'] = self.refinement_head.state_dict()
             save_dict['refinement_type'] = 'boundary'
+        if self.q3_head is not None:
+            save_dict['q3_head'] = self.q3_head.state_dict()
 
         torch.save(save_dict, save_path)
 
@@ -304,6 +367,12 @@ class ERLM():
             self.refinement_head.eval()
         elif 'refinement_head' in checkpoint:
             raise ValueError('Checkpoint has a refinement head; enable use_boundary_refinement.')
+        if self.q3_head is not None:
+            if 'q3_head' in checkpoint:
+                self.q3_head.load_state_dict(checkpoint['q3_head'])
+            self.q3_head.eval()
+        elif 'q3_head' in checkpoint:
+            raise ValueError('Checkpoint has a full Q3 head; enable use_q3_full.')
 
     def palette_result(self, result):
         seg = result[0]
