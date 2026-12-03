@@ -16,32 +16,93 @@ checkpoint selection.
 
 ## Prepare Colab
 
-Use a GPU runtime. Put a checkout of this repository in `/content/CS412-Fashion_Editing`.
+The dataset on this Mac is at
+`/Users/builehoang/Documents/TexFit-PreciseFit/data/DFMM-Spotlight/DFMM-Spotlight`.
+That inner `DFMM-Spotlight` folder directly contains `train_images/`,
+`test_images/`, `mask/`, and `mask_ann/`. The released ERLM checkpoint is at
+`/Users/builehoang/Documents/TexFit-PreciseFit/code/TexFit/checkpoints/region_generation_epoch60.pth`.
+
+Use a GPU runtime. This repository is private, so a plain `git clone` in
+Colab fails with `could not read Username`. Create a new GitHub PAT with
+read access to the repository, then run this cell. It asks for the token
+through a hidden prompt and keeps the Git remote URL free of credentials.
+It clones `Hoang` once or pulls from `Hoang` when the checkout already exists:
+
+```python
+import os
+import subprocess
+import tempfile
+from getpass import getpass
+from pathlib import Path
+
+repo = Path('/content/CS412-Fashion_Editing')
+pat = getpass('GitHub PAT (input hidden): ')
+with tempfile.TemporaryDirectory() as temp_dir:
+    askpass = Path(temp_dir) / 'askpass.sh'
+    askpass.write_text(
+        '#!/bin/sh\n'
+        'case "$1" in\n'
+        '  *Username*) printf "%s" "LeeHoang2710" ;;\n'
+        '  *) printf "%s" "$TEXFIT_GITHUB_PAT" ;;\n'
+        'esac\n'
+    )
+    askpass.chmod(0o700)
+    git_env = os.environ.copy()
+    git_env.update(GIT_ASKPASS=str(askpass), GIT_TERMINAL_PROMPT='0',
+                   TEXFIT_GITHUB_PAT=pat)
+    if (repo / '.git').is_dir():
+        current_branch = subprocess.check_output(
+            ['git', '-C', str(repo), 'branch', '--show-current'], text=True
+        ).strip()
+        if current_branch != 'Hoang':
+            raise RuntimeError(f'Existing checkout is on {current_branch}, not Hoang')
+        command = ['git', '-C', str(repo), 'pull', '--ff-only', 'origin', 'Hoang']
+    else:
+        command = ['git', 'clone', '--branch', 'Hoang', '--single-branch',
+                   'https://github.com/LeeHoang2710/CS412-Fashion_Editing.git',
+                   str(repo)]
+    subprocess.run(command, env=git_env, check=True)
+del pat, git_env
+```
+
+Do not paste a PAT into notebook source or a clone URL. Revoke the PAT that was
+previously posted in chat; use a replacement for this prompt.
 The `data/` and `checkpoints/` directories are intentionally Git-ignored, so
-upload the DFMM-Spotlight dataset and `region_generation_epoch60.pth` to Drive
-separately. Do not put a GitHub PAT in the notebook source or a clone URL.
+upload `DFMM-Spotlight.zip` to `MyDrive/DFMM-Spotlight.zip` and upload
+`region_generation_epoch60.pth` to `MyDrive/region_generation_epoch60.pth`
+separately.
 
 From the `code/TexFit` directory, install the Stage I dependencies if the
 runtime does not already contain them:
 
 ```python
 %cd /content/CS412-Fashion_Editing/code/TexFit
-!pip install -q mmcv-lite==2.2.0 mmengine==0.10.7 jsonlines opencv-python-headless ftfy regex
+!pip install -q mmcv-lite==2.2.0 mmengine==0.10.7 jsonlines opencv-python-headless ftfy regex tqdm
 !pip install -q git+https://github.com/openai/CLIP.git
 ```
 
-Mount Drive and copy the dataset to Colab's local disk for training. Set `DATA`
-to the directory that directly contains
-`train_images/`, `test_images/`, `mask/`, and `mask_ann/`:
+Mount Drive and unzip the dataset onto Colab's local disk for training. The
+archive has a top-level `DFMM-Spotlight/` folder, so `DATA` will directly
+contain `train_images/`, `test_images/`, `mask/`, and `mask_ann/`:
 
 ```python
 from google.colab import drive
 drive.mount('/content/drive')
 !mkdir -p /content/data
-!cp -a /content/drive/MyDrive/DFMM-Spotlight /content/data/
+!unzip -nq /content/drive/MyDrive/DFMM-Spotlight.zip -d /content/data
 DATA = '/content/data/DFMM-Spotlight'
 CKPT = '/content/drive/MyDrive/region_generation_epoch60.pth'
 OUT = '/content/drive/MyDrive/erlm_runs'
+!ls {DATA}/mask_ann/train_ann_file.jsonl {DATA}/mask_ann/test_ann_file.jsonl
+from pathlib import Path
+assert Path(CKPT).is_file(), f'Checkpoint missing: {CKPT}. Upload it or change CKPT.'
+```
+
+If the checkpoint is already in Drive but the assertion fails, locate it and
+set `CKPT` to the printed path before training:
+
+```python
+!find /content/drive/MyDrive -maxdepth 4 -name 'region_generation_epoch60.pth' -print
 ```
 
 ## Quick pilot, then full runs
@@ -68,6 +129,8 @@ for variant in ('baseline', 'loss', 'multiscale'):
 ```
 
 Each run writes `split.json`, `history.json`, `best_metrics.json`, and `best.pth`.
+The training command shows `tqdm` progress bars for batches and validation,
+with recent loss values in the training bar.
 Compare `category_iou` and `small_iou` in the validation metrics, then evaluate
 the selected checkpoints once on the unchanged official test set:
 
