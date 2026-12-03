@@ -56,6 +56,8 @@ def main():
     parser.add_argument('--val_fraction', type=float, default=0.05)
     parser.add_argument('--train_fraction', type=float, default=1.0,
                         help='Image-level fraction of the remaining training split for a quick pilot.')
+    parser.add_argument('--target_only', action='store_true',
+                        help='For q3_full, train only belt, bag, glasses, and sunglasses pairs.')
     parser.add_argument('--seed', type=int, default=2023)
     parser.add_argument('--text_mode', choices=('category_random', 'original'),
                         default='category_random')
@@ -68,6 +70,8 @@ def main():
         parser.error('epochs and batch size must be positive')
     if args.lr is not None and args.lr <= 0:
         parser.error('--lr must be positive')
+    if args.target_only and args.variant != 'q3_full':
+        parser.error('--target_only requires --variant q3_full')
     if not args.checkpoint.is_file():
         parser.error(f'Checkpoint not found: {args.checkpoint}')
     for part in ('train_images', 'mask', 'mask_ann/train_ann_file.jsonl'):
@@ -109,6 +113,12 @@ def main():
     weak_pairs = None
     if args.variant == 'boundary':
         train_indices, weak_pairs = targeted_indices(train_dataset, train_indices, args.seed)
+    elif args.target_only:
+        train_indices = [i for i in train_indices
+                         if train_dataset._cloth_texts[i]['type'] in WEAK_CATEGORIES]
+        weak_pairs = len(train_indices)
+    if len(train_indices) < args.batch_size:
+        parser.error('Training subset has fewer pairs than --batch_size')
     loader_args = dict(num_workers=args.num_workers, pin_memory=torch.cuda.is_available())
     train_loader = DataLoader(
         Subset(train_dataset, train_indices), batch_size=args.batch_size,
@@ -131,6 +141,8 @@ def main():
     split_info = {
         'seed': args.seed,
         'train_fraction': args.train_fraction,
+        'target_only': args.target_only,
+        'target_categories': sorted(WEAK_CATEGORIES) if args.target_only else None,
         'weak_pairs': weak_pairs,
         'trainable_parameters': trainable_parameters,
         'train_pairs': len(train_indices),

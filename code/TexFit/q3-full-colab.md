@@ -32,6 +32,30 @@ implementation, use `q3_full` instead. It uses the full training split and the
 same image-level validation split as `baseline`. Start with batch size 1
 because C1's full-resolution feature fusion adds GPU memory use.
 
+### Train only the target categories
+
+For a shorter focused run, rerun the authenticated Git pull cell in
+[erlm-colab.md](erlm-colab.md), then use `--target_only`. This selects only
+`belt`, `bag`, `glasses`, and `sunglasses` training pairs after the image-level
+split. Validation still covers every category, so check both `small_iou` and
+`category_iou` before preferring this checkpoint. The flag is available only
+with `--variant q3_full` and does not alter the Q3 model or losses.
+With the default split of the local DFMM-Spotlight annotations, this selects
+1,971 training pairs (492 batches at size 4). Only 14 of those pairs are
+`glasses`, so that category's result will be especially uncertain.
+
+```python
+%cd /content/CS412-Fashion_Editing/code/TexFit
+!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
+    --variant q3_full --target_only --output_dir {OUT}/target-only \
+    --epochs 1 --batch_size 4
+```
+
+This starts from the checkpoint in `CKPT` and saves its best validation model
+under `{OUT}/target-only/q3_full/best.pth`. The separate output directory keeps
+the previous full-data run intact. If batch size 4 runs out of GPU memory,
+repeat with `--batch_size 1` or `2`.
+
 First run a short memory and loss smoke test on 10% of training images:
 
 ```python
