@@ -1,4 +1,4 @@
-"""Checkpoint fine-tuning and small-object ERLM ablations for one Colab GPU."""
+"""Compare baseline fine-tuning with one multi-scale ERLM change on Colab."""
 
 import argparse
 import json
@@ -6,15 +6,12 @@ import random
 from pathlib import Path
 
 import torch
-from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
+from torch.utils.data import DataLoader, Subset
 from tqdm.auto import tqdm
 
 from dataset.dfmm_spotlight import DFMMSpotlight
 from models import create_model
 from utils.options import dict_to_nonedict, parse
-
-
-WEAK_CATEGORIES = frozenset(('belt', 'bag', 'glasses', 'sunglasses'))
 
 
 def image_level_split(dataset, fraction, seed):
@@ -30,19 +27,11 @@ def image_level_split(dataset, fraction, seed):
     return train_indices, val_indices
 
 
-def make_sampler(dataset, indices, boost, seed):
-    weights = [boost if dataset._cloth_texts[i]['type'] in WEAK_CATEGORIES else 1.0
-               for i in indices]
-    generator = torch.Generator().manual_seed(seed)
-    return WeightedRandomSampler(weights, num_samples=len(indices),
-                                 replacement=True, generator=generator)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data_root', required=True, type=Path)
     parser.add_argument('--checkpoint', required=True, type=Path)
-    parser.add_argument('--variant', choices=('baseline', 'loss', 'multiscale'),
+    parser.add_argument('--variant', choices=('baseline', 'multiscale'),
                         default='multiscale')
     parser.add_argument('--output_dir', type=Path, default=Path('experiments/erlm_colab'))
     parser.add_argument('--opt', default='configs/region_gen.yml')
@@ -53,7 +42,6 @@ def main():
     parser.add_argument('--val_fraction', type=float, default=0.05)
     parser.add_argument('--train_fraction', type=float, default=1.0,
                         help='Image-level fraction of the remaining training split for a quick pilot.')
-    parser.add_argument('--weak_boost', type=float, default=3.0)
     parser.add_argument('--seed', type=int, default=2023)
     parser.add_argument('--text_mode', choices=('category_random', 'original'),
                         default='category_random')
@@ -62,8 +50,8 @@ def main():
         parser.error('--val_fraction must be between 0 and 1')
     if not 0 < args.train_fraction <= 1:
         parser.error('--train_fraction must be in (0, 1]')
-    if args.epochs < 1 or args.batch_size < 1 or args.weak_boost < 1:
-        parser.error('epochs and batch size must be positive; weak boost must be at least 1')
+    if args.epochs < 1 or args.batch_size < 1:
+        parser.error('epochs and batch size must be positive')
     if not args.checkpoint.is_file():
         parser.error(f'Checkpoint not found: {args.checkpoint}')
     for part in ('train_images', 'mask', 'mask_ann/train_ann_file.jsonl'):
@@ -78,8 +66,8 @@ def main():
     opt.update({
         'pretrained_model_path': str(args.checkpoint),
         'use_multiscale_refinement': args.variant == 'multiscale',
-        'dice_weight': 0.5 if args.variant != 'baseline' else 0.0,
-        'boundary_weight': 0.2 if args.variant != 'baseline' else 0.0,
+        'dice_weight': 0.0,
+        'boundary_weight': 0.0,
         'amp': True,
         'lr': args.lr,
         'lr_decay': 'cos',
@@ -98,12 +86,11 @@ def main():
         random.Random(args.seed + 1).shuffle(train_images)
         keep = set(train_images[:max(1, round(len(train_images) * args.train_fraction))])
         train_indices = [i for i in train_indices if train_dataset._image_fnames[i] in keep]
-    sampler = (make_sampler(train_dataset, train_indices, args.weak_boost, args.seed)
-               if args.variant != 'baseline' else None)
     loader_args = dict(num_workers=args.num_workers, pin_memory=torch.cuda.is_available())
     train_loader = DataLoader(
         Subset(train_dataset, train_indices), batch_size=args.batch_size,
-        sampler=sampler, shuffle=sampler is None, drop_last=True, **loader_args)
+        shuffle=True, drop_last=True,
+        generator=torch.Generator().manual_seed(args.seed), **loader_args)
     val_loader = DataLoader(
         Subset(val_dataset, val_indices), batch_size=args.batch_size,
         shuffle=False, **loader_args)

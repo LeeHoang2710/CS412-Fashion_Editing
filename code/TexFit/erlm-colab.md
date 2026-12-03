@@ -1,16 +1,18 @@
 # ERLM small-object experiment on Google Colab
 
-This experiment changes Stage I only. It starts from the released ERLM epoch-60
-checkpoint and compares three runs on the same image-level validation split:
+This experiment focuses on one Q3 model change: a multi-scale residual mask
+head. It starts from the released ERLM epoch-60 checkpoint and compares two
+runs on the same image-level validation split:
 
 | Variant | Model and training change |
 | --- | --- |
-| `baseline` | Original model, cross-entropy, ordinary sampling |
-| `loss` | Original model, Dice + boundary loss, extra sampling for belt/bag/glasses/sunglasses |
-| `multiscale` | `loss` plus a small residual head using three UNet decoder scales |
+| `baseline` | Original model, fine-tuned with cross-entropy |
+| `multiscale` | Same fine-tuning plus a small residual head using three UNet decoder scales |
 
 The residual head's output layer is initialized to zero, so `multiscale` begins
-with exactly the released checkpoint's predictions. All runs select `best.pth`
+with exactly the released checkpoint's predictions. Both runs use the same
+training text, cross-entropy loss, sampling, seed, and schedule; the added head
+is the only intended difference. Both runs select `best.pth`
 by validation category-mean IoU. The official test annotations are not used for
 checkpoint selection.
 
@@ -111,7 +113,7 @@ Run each variant with the **same** seed, split, epochs, and training fraction.
 For a quick pilot, run on 25% of training images for 3 epochs:
 
 ```python
-for variant in ('baseline', 'loss', 'multiscale'):
+for variant in ('baseline', 'multiscale'):
     !python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
         --variant {variant} --output_dir {OUT}/pilot \
         --train_fraction 0.25 --epochs 3 --batch_size 2
@@ -122,11 +124,17 @@ size can be used if the runtime runs out of GPU memory; keep it the same for
 all variants in that comparison.
 
 ```python
-for variant in ('baseline', 'loss', 'multiscale'):
+for variant in ('baseline', 'multiscale'):
     !python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
         --variant {variant} --output_dir {OUT}/full \
-        --epochs 8 --batch_size 2
+        --epochs 5 --batch_size 2
 ```
+
+If the previous five-epoch `baseline` run has already finished, keep its
+`best.pth` and run only `multiscale` with the same paths, seed, training
+fraction, batch size, and five epochs. Ignore the old `loss` variant: it changes
+the training objective and sampling, which would confound this one-change
+comparison.
 
 Each run writes `split.json`, `history.json`, `best_metrics.json`, and `best.pth`.
 The training command shows `tqdm` progress bars for batches and validation,
@@ -135,7 +143,7 @@ Compare `category_iou` and `small_iou` in the validation metrics, then evaluate
 the selected checkpoints once on the unchanged official test set:
 
 ```python
-for variant in ('baseline', 'loss', 'multiscale'):
+for variant in ('baseline', 'multiscale'):
     extra = '--multiscale' if variant == 'multiscale' else ''
     !python experiments/evaluate_prompt_robustness.py \
         --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
