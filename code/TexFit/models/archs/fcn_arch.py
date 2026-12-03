@@ -231,35 +231,34 @@ class FCNHead(BaseDecodeHead):
         return output
 
 
-class MultiScaleResidualHead(nn.Module):
-    """Small checkpoint-compatible correction to the original FCN logits.
+class BoundaryRefinementHead(nn.Module):
+    """Correct a frozen ERLM mask using local RGB, features, and contour cues.
 
-    AttrUNet returns [bottleneck, dec4, dec3, dec2, dec1]. The final
-    convolution starts at zero, so adding this head initially changes no
-    predictions from the released ERLM checkpoint.
+    The correction output starts at zero, so the released checkpoint's mask is
+    reproduced exactly before the refiner is trained. A separate contour head
+    supervises the shared local features at garment boundaries.
     """
 
     def __init__(self):
         super().__init__()
-        self.dec3_proj = nn.Conv2d(256, 16, kernel_size=1)
-        self.dec2_proj = nn.Conv2d(128, 16, kernel_size=1)
-        self.fuse = nn.Sequential(
-            nn.Conv2d(64 + 16 + 16, 32, kernel_size=3, padding=1),
+        self.features = nn.Sequential(
+            nn.Conv2d(64 + 3 + 2, 32, kernel_size=3, padding=1),
             nn.ReLU(inplace=True),
-            nn.Conv2d(32, 2, kernel_size=1),
+            nn.Conv2d(32, 32, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
         )
-        nn.init.zeros_(self.fuse[-1].weight)
-        nn.init.zeros_(self.fuse[-1].bias)
+        self.correction = nn.Conv2d(32, 2, kernel_size=1)
+        self.contour = nn.Conv2d(32, 1, kernel_size=1)
+        nn.init.zeros_(self.correction.weight)
+        nn.init.zeros_(self.correction.bias)
 
-    def forward(self, decoder_features):
-        target_size = decoder_features[-1].shape[-2:]
-        dec3 = F.interpolate(
-            self.dec3_proj(decoder_features[2]), size=target_size,
-            mode='bilinear', align_corners=False)
-        dec2 = F.interpolate(
-            self.dec2_proj(decoder_features[3]), size=target_size,
-            mode='bilinear', align_corners=False)
-        return self.fuse(torch.cat((decoder_features[-1], dec2, dec3), dim=1))
+    def forward(self, image, final_feature, base_logits):
+        # The original ERLM branch uses raw RGB in 0..255; normalize only the
+        # new refiner input so the released encoder stays checkpoint-compatible.
+        image = image.float() / 255.0
+        coarse = base_logits.float().softmax(dim=1)
+        features = self.features(torch.cat((final_feature.float(), image, coarse), dim=1))
+        return self.correction(features), self.contour(features)
 
 
 class MultiHeadFCNHead(nn.Module):

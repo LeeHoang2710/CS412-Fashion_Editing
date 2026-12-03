@@ -29,14 +29,14 @@ def main():
     parser.add_argument('--output_path', type=str, help='Saving path to the edited image.', required=True)
     parser.add_argument('--text_prompt', type=str, help='The editing text prompt.', required=True)
     parser.add_argument('--erlm_model_path', type=str, help='Path to ERLM model.', required=True)
-    parser.add_argument('--erlm_multiscale', action='store_true',
-                        help='Load the multi-scale residual head from an improved ERLM checkpoint.')
+    parser.add_argument('--erlm_boundary_refinement', action='store_true',
+                        help='Load the boundary refiner from an improved ERLM checkpoint.')
     parser.add_argument('--texfit_model_path', type=str, help='Path to TexFit model.', required=True)
     parser.add_argument('--num_inference_steps', type=int, default=50, help='Diffusion steps; use a small value for a smoke test.')
     args = parser.parse_args()
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
-    opt['use_multiscale_refinement'] = args.erlm_multiscale
+    opt['use_boundary_refinement'] = args.erlm_boundary_refinement
 
     # convert to NoneDict, which returns None for missing keys
     opt = dict_to_nonedict(opt)

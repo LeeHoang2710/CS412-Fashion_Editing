@@ -1,4 +1,4 @@
-"""Compare baseline fine-tuning with one multi-scale ERLM change on Colab."""
+"""Train a targeted Q3 boundary refiner on top of the frozen ERLM."""
 
 import argparse
 import json
@@ -14,6 +14,9 @@ from models import create_model
 from utils.options import dict_to_nonedict, parse
 
 
+WEAK_CATEGORIES = frozenset(('belt', 'bag', 'glasses', 'sunglasses'))
+
+
 def image_level_split(dataset, fraction, seed):
     """Keep every (image, mask, text) pair from an image on one side."""
     image_names = sorted(set(dataset._image_fnames))
@@ -27,18 +30,29 @@ def image_level_split(dataset, fraction, seed):
     return train_indices, val_indices
 
 
+def targeted_indices(dataset, indices, seed):
+    """Use every weak-category pair plus equally many ordinary pairs."""
+    weak = [i for i in indices if dataset._cloth_texts[i]['type'] in WEAK_CATEGORIES]
+    ordinary = [i for i in indices if dataset._cloth_texts[i]['type'] not in WEAK_CATEGORIES]
+    if not weak or not ordinary:
+        raise ValueError('Targeted training needs weak and ordinary garment pairs.')
+    replay = random.Random(seed + 2).sample(ordinary, min(len(weak), len(ordinary)))
+    return sorted(weak + replay), len(weak)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data_root', required=True, type=Path)
     parser.add_argument('--checkpoint', required=True, type=Path)
-    parser.add_argument('--variant', choices=('baseline', 'multiscale'),
-                        default='multiscale')
+    parser.add_argument('--variant', choices=('baseline', 'boundary'),
+                        default='boundary')
     parser.add_argument('--output_dir', type=Path, default=Path('experiments/erlm_colab'))
     parser.add_argument('--opt', default='configs/region_gen.yml')
     parser.add_argument('--epochs', type=int, default=8)
     parser.add_argument('--batch_size', type=int, default=2)
     parser.add_argument('--num_workers', type=int, default=2)
-    parser.add_argument('--lr', type=float, default=1e-5)
+    parser.add_argument('--lr', type=float, default=None,
+                        help='Default: 1e-5 for baseline, 1e-4 for boundary head.')
     parser.add_argument('--val_fraction', type=float, default=0.05)
     parser.add_argument('--train_fraction', type=float, default=1.0,
                         help='Image-level fraction of the remaining training split for a quick pilot.')
@@ -52,6 +66,8 @@ def main():
         parser.error('--train_fraction must be in (0, 1]')
     if args.epochs < 1 or args.batch_size < 1:
         parser.error('epochs and batch size must be positive')
+    if args.lr is not None and args.lr <= 0:
+        parser.error('--lr must be positive')
     if not args.checkpoint.is_file():
         parser.error(f'Checkpoint not found: {args.checkpoint}')
     for part in ('train_images', 'mask', 'mask_ann/train_ann_file.jsonl'):
@@ -65,11 +81,12 @@ def main():
     opt = parse(args.opt, is_train=True)
     opt.update({
         'pretrained_model_path': str(args.checkpoint),
-        'use_multiscale_refinement': args.variant == 'multiscale',
-        'dice_weight': 0.0,
-        'boundary_weight': 0.0,
+        'use_boundary_refinement': args.variant == 'boundary',
+        'freeze_base': args.variant == 'boundary',
+        'dice_weight': 0.5 if args.variant == 'boundary' else 0.0,
+        'boundary_weight': 0.2 if args.variant == 'boundary' else 0.0,
         'amp': True,
-        'lr': args.lr,
+        'lr': args.lr if args.lr is not None else (1e-4 if args.variant == 'boundary' else 1e-5),
         'lr_decay': 'cos',
         'num_epochs': args.epochs,
     })
@@ -86,6 +103,9 @@ def main():
         random.Random(args.seed + 1).shuffle(train_images)
         keep = set(train_images[:max(1, round(len(train_images) * args.train_fraction))])
         train_indices = [i for i in train_indices if train_dataset._image_fnames[i] in keep]
+    weak_pairs = None
+    if args.variant == 'boundary':
+        train_indices, weak_pairs = targeted_indices(train_dataset, train_indices, args.seed)
     loader_args = dict(num_workers=args.num_workers, pin_memory=torch.cuda.is_available())
     train_loader = DataLoader(
         Subset(train_dataset, train_indices), batch_size=args.batch_size,
@@ -97,12 +117,19 @@ def main():
 
     model = create_model(dict_to_nonedict(opt))
     model.load_network()
+    trainable_parameters = sum(
+        parameter.numel()
+        for module in (model.encoder, model.decoder, model.refinement_head)
+        if module is not None
+        for parameter in module.parameters() if parameter.requires_grad)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     run_dir = args.output_dir / args.variant
     run_dir.mkdir(parents=True, exist_ok=True)
     split_info = {
         'seed': args.seed,
         'train_fraction': args.train_fraction,
+        'weak_pairs': weak_pairs,
+        'trainable_parameters': trainable_parameters,
         'train_pairs': len(train_indices),
         'val_pairs': len(val_indices),
         'train_images': len(set(train_dataset._image_fnames[i] for i in train_indices)),
@@ -111,7 +138,7 @@ def main():
     (run_dir / 'split.json').write_text(json.dumps(split_info, indent=2))
     print(json.dumps({'variant': args.variant, 'device': str(model.device), **split_info}), flush=True)
 
-    best_category_iou = -1.0
+    best_score = -1.0
     history = []
     for epoch in range(args.epochs):
         lr = model.update_learning_rate(epoch)
@@ -130,12 +157,14 @@ def main():
             val_loader, desc=f'{args.variant} val {epoch + 1}/{args.epochs}',
             unit='batch', dynamic_ncols=True, leave=False)
         metrics = model.evaluate_iou(val_progress)
-        record = {'epoch': epoch + 1, 'lr': lr, **metrics}
+        selection_metric = 'small_iou' if args.variant == 'boundary' else 'category_iou'
+        record = {'epoch': epoch + 1, 'lr': lr,
+                  'selection_metric': selection_metric, **metrics}
         history.append(record)
         print(json.dumps(record), flush=True)
-        # Every category has equal weight for checkpoint choice.
-        if metrics['category_iou'] > best_category_iou:
-            best_category_iou = metrics['category_iou']
+        # The targeted refiner is selected on the weakness it is meant to fix.
+        if metrics[selection_metric] > best_score:
+            best_score = metrics[selection_metric]
             model.save_network(str(run_dir / 'best.pth'))
             (run_dir / 'best_metrics.json').write_text(json.dumps(record, indent=2))
         (run_dir / 'history.json').write_text(json.dumps(history, indent=2))

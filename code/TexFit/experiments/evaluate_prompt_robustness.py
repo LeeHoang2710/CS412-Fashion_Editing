@@ -81,8 +81,8 @@ def main():
     parser.add_argument('--batch_size', type=int, default=16)
     parser.add_argument('--max_images', type=int, default=0)
     parser.add_argument('--variant_names', default='exact_dataset_prompt,category_only,natural_instruction')
-    parser.add_argument('--multiscale', action='store_true',
-                        help='Enable the residual head when evaluating an improved checkpoint.')
+    parser.add_argument('--boundary_refinement', action='store_true',
+                        help='Enable the boundary refiner when evaluating its checkpoint.')
     args = parser.parse_args()
     requested_variants = [name.strip() for name in args.variant_names.split(',') if name.strip()]
 
@@ -107,7 +107,7 @@ def main():
 
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
-    opt['use_multiscale_refinement'] = args.multiscale
+    opt['use_boundary_refinement'] = args.boundary_refinement
     model = create_model(dict_to_nonedict(opt))
     model.load_network()
     model.encoder.eval()

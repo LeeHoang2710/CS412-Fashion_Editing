@@ -1,20 +1,32 @@
-# ERLM small-object experiment on Google Colab
+# ERLM boundary refinement on Google Colab
 
-This experiment focuses on one Q3 model change: a multi-scale residual mask
-head. It starts from the released ERLM epoch-60 checkpoint and compares two
-runs on the same image-level validation split:
+This experiment focuses on one Q3 direction: an explicit boundary refiner.
+The released ERLM encoder and classifier are frozen. A small new head reads
+their mask prediction, final decoder features, and RGB; it predicts a mask
+correction and a garment contour. Its mask correction starts at zero, so the
+initial prediction is exactly the released checkpoint's prediction.
+
+Only the new head is trained. The training set uses every belt, bag, glasses,
+and sunglasses pair (about 2,062 before the validation split) plus an equal
+number of ordinary garment pairs. This cuts the number of training batches
+and directs learning toward the weak categories. The loss is cross-entropy
+plus Dice for the mask and a weighted contour loss for the boundary branch.
+The refiner has 29,251 trainable parameters; the frozen ERLM encoder and
+classifier have about 38.1 million parameters. Their forward pass is still
+needed, but their backward pass is skipped.
+This is an adaptation of Q3's boundary-branch idea, not PointRend.
+
+Compare these two runs on the same image-level validation split:
 
 | Variant | Model and training change |
 | --- | --- |
-| `baseline` | Original model, fine-tuned with cross-entropy |
-| `multiscale` | Same fine-tuning plus a small residual head using three UNet decoder scales |
+| `baseline` | Original model, fine-tuned with cross-entropy on the full training split |
+| `boundary` | Frozen original model plus the targeted boundary refiner |
 
-The residual head's output layer is initialized to zero, so `multiscale` begins
-with exactly the released checkpoint's predictions. Both runs use the same
-training text, cross-entropy loss, sampling, seed, and schedule; the added head
-is the only intended difference. Both runs select `best.pth`
-by validation category-mean IoU. The official test annotations are not used for
-checkpoint selection.
+The `baseline` control selects `best.pth` by validation category-mean IoU; the
+`boundary` run selects it by validation small-category IoU. Both also report
+overall IoU so a small-object gain can be checked against general regression.
+The official test annotations are not used for checkpoint selection.
 
 ## Prepare Colab
 
@@ -107,44 +119,43 @@ set `CKPT` to the printed path before training:
 !find /content/drive/MyDrive -maxdepth 4 -name 'region_generation_epoch60.pth' -print
 ```
 
-## Quick pilot, then full runs
+## Train the boundary refiner
 
-Run each variant with the **same** seed, split, epochs, and training fraction.
-For a quick pilot, run on 25% of training images for 3 epochs:
+If an earlier `loss` or `multiscale` run is still running, stop that old cell.
+Rerun the authenticated Git cell above to pull the latest `Hoang` code before
+starting `boundary`. The old checkpoints remain on Drive, but they are not part
+of this focused Q3 comparison.
 
-```python
-for variant in ('baseline', 'multiscale'):
-    !python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
-        --variant {variant} --output_dir {OUT}/pilot \
-        --train_fraction 0.25 --epochs 3 --batch_size 2
-```
-
-For the final comparison, repeat on the full training split. A smaller batch
-size can be used if the runtime runs out of GPU memory; keep it the same for
-all variants in that comparison.
+If the previous five-epoch `baseline` run has finished, keep its `best.pth` as
+the fine-tuned control. The new direction needs only the `boundary` run. For a
+quick pilot on 25% of training images:
 
 ```python
-for variant in ('baseline', 'multiscale'):
-    !python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
-        --variant {variant} --output_dir {OUT}/full \
-        --epochs 5 --batch_size 2
+!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
+    --variant boundary --output_dir {OUT}/pilot \
+    --train_fraction 0.25 --epochs 3 --batch_size 2
 ```
 
-If the previous five-epoch `baseline` run has already finished, keep its
-`best.pth` and run only `multiscale` with the same paths, seed, training
-fraction, batch size, and five epochs. Ignore the old `loss` variant: it changes
-the training objective and sampling, which would confound this one-change
-comparison.
+For the final run, use all weak-category pairs and an equal number of ordinary
+pairs from the training split:
+
+```python
+!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
+    --variant boundary --output_dir {OUT}/full \
+    --epochs 5 --batch_size 2
+```
 
 Each run writes `split.json`, `history.json`, `best_metrics.json`, and `best.pth`.
 The training command shows `tqdm` progress bars for batches and validation,
 with recent loss values in the training bar.
-Compare `category_iou` and `small_iou` in the validation metrics, then evaluate
-the selected checkpoints once on the unchanged official test set:
+Compare `small_iou`, the individual `weak_category_iou` values, `category_iou`,
+and `pair_iou` in validation. Then evaluate
+the selected baseline and boundary checkpoints once on the unchanged official
+test set:
 
 ```python
-for variant in ('baseline', 'multiscale'):
-    extra = '--multiscale' if variant == 'multiscale' else ''
+for variant in ('baseline', 'boundary'):
+    extra = '--boundary_refinement' if variant == 'boundary' else ''
     !python experiments/evaluate_prompt_robustness.py \
         --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
         --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
@@ -157,5 +168,5 @@ weak categories, a three-pixel boundary IoU, and prompt variants. Inspect
 accessory crops as well: a numerical gain should correspond to visibly better
 masks. Stage II can then be run with the selected ERLM mask without retraining
 the diffusion model.
-For the improved `multiscale` checkpoint, pass `--erlm_multiscale` to
+For the improved `boundary` checkpoint, pass `--erlm_boundary_refinement` to
 `pipeline.py` when generating edited images.

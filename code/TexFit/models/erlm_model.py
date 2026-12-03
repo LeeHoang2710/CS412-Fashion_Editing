@@ -1,6 +1,7 @@
 import logging
 import math
 from collections import OrderedDict
+from contextlib import nullcontext
 
 import mmcv
 import numpy as np
@@ -9,7 +10,7 @@ import torch.nn.functional as F
 import clip
 import os
 
-from models.archs.fcn_arch import FCNHead, MultiScaleResidualHead
+from models.archs.fcn_arch import FCNHead, BoundaryRefinementHead
 from models.archs.unet_arch import AttrUNet
 from models.losses.accuracy import accuracy
 from models.losses.cross_entropy_loss import CrossEntropyLoss
@@ -50,9 +51,17 @@ class ERLM():
             num_classes=opt['fc_num_classes'],
             align_corners=opt['fc_align_corners'],
         ).to(self.device)
+        self.freeze_base = bool(opt.get('freeze_base', False))
         self.refinement_head = (
-            MultiScaleResidualHead().to(self.device)
-            if opt.get('use_multiscale_refinement', False) else None)
+            BoundaryRefinementHead().to(self.device)
+            if opt.get('use_boundary_refinement', False) else None)
+        if self.freeze_base:
+            if self.refinement_head is None:
+                raise ValueError('freeze_base requires use_boundary_refinement')
+            for parameter in self.encoder.parameters():
+                parameter.requires_grad_(False)
+            for parameter in self.decoder.parameters():
+                parameter.requires_grad_(False)
 
         self.init_training_settings()
         self.palette = [[0, 0, 0], [255, 255, 255]]
@@ -81,10 +90,14 @@ class ERLM():
         self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
 
     def predict_logits(self, image, text_embedding):
-        features = self.encoder(image, text_embedding)
-        logits = self.decoder(features)
+        with torch.no_grad() if self.freeze_base else nullcontext():
+            features = self.encoder(image, text_embedding)
+            logits = self.decoder(features)
+        self.contour_logits = None
         if self.refinement_head is not None:
-            logits = logits + self.refinement_head(features)
+            correction, self.contour_logits = self.refinement_head(
+                image, features[-1], logits)
+            logits = logits + correction
         return logits
 
     def segmentation_loss(self, logits, mask):
@@ -101,13 +114,18 @@ class ERLM():
             metrics['loss_dice'] = dice.detach()
         if self.boundary_weight:
             target = mask.float().unsqueeze(1)
-            dilated = F.max_pool2d(target, 3, stride=1, padding=1)
-            eroded = -F.max_pool2d(-target, 3, stride=1, padding=1)
-            boundary = (dilated - eroded).squeeze(1)
-            pixel_ce = F.cross_entropy(logits, mask, reduction='none')
-            edge_ce = (pixel_ce * boundary).sum() / boundary.sum().clamp_min(1)
-            loss = loss + self.boundary_weight * edge_ce
-            metrics['loss_boundary'] = edge_ce.detach()
+            dilated = F.max_pool2d(target, 7, stride=1, padding=3)
+            eroded = -F.max_pool2d(-target, 7, stride=1, padding=3)
+            boundary = (dilated - eroded).clamp(0, 1)
+            if self.contour_logits is None:
+                raise ValueError('Boundary loss requires the contour branch.')
+            positives = boundary.sum().clamp_min(1)
+            negatives = boundary.numel() - positives
+            pos_weight = (negatives / positives).clamp(min=1, max=20)
+            contour_loss = F.binary_cross_entropy_with_logits(
+                self.contour_logits.float(), boundary, pos_weight=pos_weight)
+            loss = loss + self.boundary_weight * contour_loss
+            metrics['loss_contour'] = contour_loss.detach()
         metrics['loss_total'] = loss.detach()
         return loss, metrics
 
@@ -120,8 +138,12 @@ class ERLM():
             self.text = self.clip.encode_text(text_inputs)
 
     def optimize_parameters(self):
-        self.encoder.train()
-        self.decoder.train()
+        if self.freeze_base:
+            self.encoder.eval()
+            self.decoder.eval()
+        else:
+            self.encoder.train()
+            self.decoder.train()
         if self.refinement_head is not None:
             self.refinement_head.train()
 
@@ -133,6 +155,8 @@ class ERLM():
         self.scaler.step(self.optimizer)
         self.scaler.update()
         self.log_dict.update(metrics)
+        self.seg_logits = None
+        self.contour_logits = None
 
     def inference(self, data_loader, save_dir):
         self.encoder.eval()
@@ -165,8 +189,9 @@ class ERLM():
             img_name_base, img_name_ext = os.path.splitext(img_name[0])
             mmcv.imwrite(concat_result, f'{save_dir}/{img_name_base}_{text[0]}{img_name_ext}')
 
-        self.encoder.train()
-        self.decoder.train()
+        if not self.freeze_base:
+            self.encoder.train()
+            self.decoder.train()
         if self.refinement_head is not None:
             self.refinement_head.train()
         return (acc / num).item()
@@ -200,6 +225,11 @@ class ERLM():
             'pair_iou': total_iou / count,
             'category_iou': sum(sum(v) / len(v) for v in category_scores.values()) / len(category_scores),
             'small_iou': sum(sum(v) / len(v) for v in small) / len(small) if small else 0.0,
+            'weak_category_iou': {
+                category: sum(category_scores[category]) / len(category_scores[category])
+                for category in ('belt', 'bag', 'glasses', 'sunglasses')
+                if category in category_scores
+            },
         }
 
     def get_current_log(self):
@@ -251,6 +281,7 @@ class ERLM():
         save_dict['decoder'] = self.decoder.state_dict()
         if self.refinement_head is not None:
             save_dict['refinement_head'] = self.refinement_head.state_dict()
+            save_dict['refinement_type'] = 'boundary'
 
         torch.save(save_dict, save_path)
 
@@ -267,10 +298,12 @@ class ERLM():
         self.decoder.eval()
         if self.refinement_head is not None:
             if 'refinement_head' in checkpoint:
+                if checkpoint.get('refinement_type') != 'boundary':
+                    raise ValueError('Checkpoint refiner is not the boundary head.')
                 self.refinement_head.load_state_dict(checkpoint['refinement_head'])
             self.refinement_head.eval()
         elif 'refinement_head' in checkpoint:
-            raise ValueError('Checkpoint has a refinement head; enable use_multiscale_refinement.')
+            raise ValueError('Checkpoint has a refinement head; enable use_boundary_refinement.')
 
     def palette_result(self, result):
         seg = result[0]
