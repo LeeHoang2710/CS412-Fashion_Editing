@@ -56,9 +56,6 @@ class ERLM():
         self.refinement_head = (
             BoundaryRefinementHead().to(self.device)
             if opt.get('use_boundary_refinement', False) else None)
-        self.bag_only_refinement = bool(opt.get('bag_only_refinement', False))
-        if self.bag_only_refinement and self.refinement_head is None:
-            raise ValueError('bag_only_refinement requires use_boundary_refinement')
         self.q3_head = (Q3FullHead(text_dim=opt['text_embedding_dim']).to(self.device)
                         if opt.get('use_q3_full', False) else None)
         if self.refinement_head is not None and self.q3_head is not None:
@@ -102,24 +99,14 @@ class ERLM():
         self.use_amp = bool(self.opt.get('amp')) and self.device.type == 'cuda'
         self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
 
-    def predict_logits(self, image, text_embedding, categories=None):
+    def predict_logits(self, image, text_embedding):
         with torch.no_grad() if self.freeze_base else nullcontext():
             features = self.encoder(image, text_embedding)
             logits = self.decoder(features)
         self.contour_logits = None
         if self.refinement_head is not None:
-            if self.bag_only_refinement and (
-                    categories is None or len(categories) != image.size(0)):
-                raise ValueError('Bag refinement requires one category per image.')
-            if self.bag_only_refinement:
-                self.base_logits = logits.detach()
             correction, self.contour_logits = self.refinement_head(
                 image, features[-1], logits)
-            if self.bag_only_refinement:
-                bag_gate = logits.new_tensor(
-                    [category == 'bag' for category in categories]
-                ).view(-1, 1, 1, 1)
-                correction = correction * bag_gate
             logits = logits + correction
         self.q3_aux_logits = None
         self.q3_coarse_logits = None
@@ -136,13 +123,6 @@ class ERLM():
         ce = F.cross_entropy(logits, mask)
         loss = ce
         metrics = {'loss_ce': ce.detach()}
-        if self.bag_only_refinement:
-            false_positive = (self.base_logits.argmax(dim=1) == 1) & (mask == 0)
-            if false_positive.any():
-                spill = F.cross_entropy(logits, mask, reduction='none')
-                spill = spill[false_positive].mean()
-                loss = loss + 0.5 * spill
-                metrics['loss_spill'] = spill.detach()
         if self.dice_weight:
             foreground = logits.float().softmax(dim=1)[:, 1]
             target = mask.float()
@@ -202,7 +182,6 @@ class ERLM():
     def feed_data(self, data):
         self.image = data['image'].to(self.device)
         self.mask = data['mask'].to(self.device)
-        self.categories = data['category']
         text = data['text']
         text_inputs = torch.cat([clip.tokenize(text)]).to(self.device)
         with torch.no_grad():
@@ -222,7 +201,7 @@ class ERLM():
 
         self.optimizer.zero_grad()
         with torch.cuda.amp.autocast(enabled=self.use_amp):
-            self.seg_logits = self.predict_logits(self.image, self.text, self.categories)
+            self.seg_logits = self.predict_logits(self.image, self.text)
             loss, metrics = self.segmentation_loss(self.seg_logits, self.mask)
         self.scaler.scale(loss).backward()
         self.scaler.step(self.optimizer)
@@ -233,8 +212,6 @@ class ERLM():
         self.q3_aux_logits = None
         self.q3_coarse_logits = None
         self.q3_fine_features = None
-        if self.bag_only_refinement:
-            self.base_logits = None
 
     def inference(self, data_loader, save_dir):
         self.encoder.eval()
@@ -257,7 +234,7 @@ class ERLM():
             num += image.size(0)
             with torch.no_grad():
                 text_embedding = self.clip.encode_text(text_inputs)
-                seg_logits = self.predict_logits(image, text_embedding, data['category'])
+                seg_logits = self.predict_logits(image, text_embedding)
             seg_pred = seg_logits.argmax(dim=1)
             acc += accuracy(seg_logits, mask)
             palette_label = self.palette_result(mask.cpu().numpy())
@@ -294,8 +271,7 @@ class ERLM():
                 image = data['image'].to(self.device)
                 mask = data['mask'].to(self.device).bool()
                 tokens = clip.tokenize(data['text']).to(self.device)
-                logits = self.predict_logits(image, self.clip.encode_text(tokens),
-                                             data['category'])
+                logits = self.predict_logits(image, self.clip.encode_text(tokens))
                 pred = logits.argmax(dim=1).bool()
                 intersection = (pred & mask).flatten(1).sum(dim=1)
                 union = (pred | mask).flatten(1).sum(dim=1)
@@ -366,8 +342,7 @@ class ERLM():
         save_dict['decoder'] = self.decoder.state_dict()
         if self.refinement_head is not None:
             save_dict['refinement_head'] = self.refinement_head.state_dict()
-            save_dict['refinement_type'] = (
-                'bag_refinement' if self.bag_only_refinement else 'boundary')
+            save_dict['refinement_type'] = 'boundary'
         if self.q3_head is not None:
             save_dict['q3_head'] = self.q3_head.state_dict()
 
@@ -386,10 +361,8 @@ class ERLM():
         self.decoder.eval()
         if self.refinement_head is not None:
             if 'refinement_head' in checkpoint:
-                expected_type = ('bag_refinement' if self.bag_only_refinement
-                                 else 'boundary')
-                if checkpoint.get('refinement_type') != expected_type:
-                    raise ValueError(f'Checkpoint refiner is not {expected_type}.')
+                if checkpoint.get('refinement_type') != 'boundary':
+                    raise ValueError('Checkpoint refiner is not the boundary head.')
                 self.refinement_head.load_state_dict(checkpoint['refinement_head'])
             self.refinement_head.eval()
         elif 'refinement_head' in checkpoint:

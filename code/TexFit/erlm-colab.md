@@ -1,8 +1,20 @@
 # ERLM experiments on Google Colab
 
-For the current single-weakness experiment, see
-[bag-refinement-colab.md](bag-refinement-colab.md). It freezes the released ERLM
-and trains a bag-only head to reduce mask spill.
+## Current direction: small and thin object boundaries (`boundary`)
+
+The general ERLM weakness is localization of small, thin regions and their
+contours across garment types. Use the lightweight `boundary` variant below as
+the next controlled experiment. It freezes the released ERLM and trains only
+a small correction and contour head. Training uses belt, bag, glasses, and
+sunglasses pairs plus an equal number of ordinary garments, rather than all
+20,317 training pairs. This tests one weakness while retaining examples of
+other garments. Stage II remains fixed.
+
+The target-only full-Q3 run lowered small-category and boundary IoU in the
+reported test comparison. Treat it as a negative experiment, not as an
+improvement claim. The `boundary` variant is a different, smaller hypothesis;
+its benefit still needs to be measured against the released ERLM and the
+ordinary fine-tuning control.
 
 ## Earlier full Q3 edges experiment (`q3_full`)
 
@@ -25,11 +37,10 @@ Use `--variant q3_full` in Colab. Follow [q3-full-colab.md](q3-full-colab.md)
 for the exact pilot, training, and evaluation commands. The optional native
 512x1024 PointRend step is not enabled.
 
-## Earlier lightweight boundary experiment
+## Lightweight boundary method
 
-The `boundary` variant below is an earlier, smaller experiment. It is separate
-from `q3_full` and the bag-only method. The shared Colab setup on this page
-applies to all three variants.
+The `boundary` variant is separate from `q3_full`. The shared Colab setup on
+this page applies to both variants.
 
 This experiment focuses on one Q3 direction: an explicit boundary refiner.
 The released ERLM encoder and classifier are frozen. A small new head reads
@@ -152,52 +163,41 @@ set `CKPT` to the printed path before training:
 
 ## Train the boundary refiner
 
-If an earlier `loss` or `multiscale` run is still running, stop that old cell.
-Rerun the authenticated Git cell above to pull the latest `Hoang` code before
-starting `boundary`. The old checkpoints remain on Drive, but they are not part
-of this focused Q3 comparison.
-
-If the previous five-epoch `baseline` run has finished, keep its `best.pth` as
-the fine-tuned control. The new direction needs only the `boundary` run. For a
-quick pilot on 25% of training images:
+Rerun the authenticated Git cell above to pull branch `Hoang`. Keep the
+released ERLM checkpoint in `CKPT`. If a `baseline` fine-tuning run has
+finished, retain its `best.pth` as a control. Run one epoch on the selected
+weak-category pairs and matched ordinary pairs:
 
 ```python
+%cd /content/CS412-Fashion_Editing/code/TexFit
 !python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
-    --variant boundary --output_dir {OUT}/pilot \
-    --train_fraction 0.25 --epochs 3 --batch_size 2
+    --variant boundary --output_dir {OUT}/small-boundary \
+    --epochs 1 --batch_size 4 --text_mode original
 ```
 
-For the final run, use all weak-category pairs and an equal number of ordinary
-pairs from the training split:
+The run writes `{OUT}/small-boundary/boundary/best.pth` after validation,
+along with `split.json`, `history.json`, and `best_metrics.json`. The `tqdm`
+bar shows training progress. Check `small_iou`, individual weak-category IoUs,
+and overall `category_iou` in validation. Evaluate the released checkpoint
+and selected refiner on the same unchanged official test set:
 
 ```python
-!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
-    --variant boundary --output_dir {OUT}/full \
-    --epochs 5 --batch_size 2
+!python experiments/evaluate_prompt_robustness.py \
+    --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
+    --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
+    --erlm_model_path {CKPT} --output_dir {OUT}/test/released \
+    --variant_names exact_dataset_prompt --batch_size 4
+
+!python experiments/evaluate_prompt_robustness.py \
+    --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
+    --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
+    --erlm_model_path {OUT}/small-boundary/boundary/best.pth \
+    --output_dir {OUT}/test/small-boundary \
+    --variant_names exact_dataset_prompt --batch_size 4 --boundary_refinement
 ```
 
-Each run writes `split.json`, `history.json`, `best_metrics.json`, and `best.pth`.
-The training command shows `tqdm` progress bars for batches and validation,
-with recent loss values in the training bar.
-Compare `small_iou`, the individual `weak_category_iou` values, `category_iou`,
-and `pair_iou` in validation. Then evaluate
-the selected baseline and boundary checkpoints once on the unchanged official
-test set:
-
-```python
-for variant in ('baseline', 'boundary'):
-    extra = '--boundary_refinement' if variant == 'boundary' else ''
-    !python experiments/evaluate_prompt_robustness.py \
-        --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
-        --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
-        --erlm_model_path {OUT}/full/{variant}/best.pth \
-        --output_dir {OUT}/test/{variant} --batch_size 4 {extra}
-```
-
-The evaluator reports pair IoU, category-mean IoU, the average of the four
-weak categories, a three-pixel boundary IoU, and prompt variants. Inspect
-accessory crops as well: a numerical gain should correspond to visibly better
-masks. Stage II can then be run with the selected ERLM mask without retraining
-the diffusion model.
-For the improved `boundary` checkpoint, pass `--erlm_boundary_refinement` to
-`pipeline.py` when generating edited images.
+The summaries report pair IoU, category-mean IoU, the four weak categories,
+and three-pixel boundary IoU. Compare the same metrics for the ordinary
+fine-tuning control if its checkpoint exists. Inspect mask crops to see
+whether any gain really improves thin structures. For Stage II editing with
+the boundary checkpoint, pass `--erlm_boundary_refinement` to `pipeline.py`.

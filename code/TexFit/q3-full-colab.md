@@ -1,5 +1,11 @@
 # Full Q3 ERLM experiment on Google Colab
 
+This documents the earlier full-Q3 experiment. The reported target-only run
+reduced weak-category IoU and boundary IoU relative to the released ERLM.
+For the current focused experiment on small and thin object boundaries, see
+[erlm-colab.md](erlm-colab.md). Keep the Q3 commands here for reproducibility;
+do not treat the tested target-only checkpoint as an improvement.
+
 This is a separate implementation of **Q3 Edges** from the ERLM improvement
 proposal. It implements all three required modules and keeps Stage II frozen:
 
@@ -27,9 +33,9 @@ Follow [erlm-colab.md](erlm-colab.md) to authenticate and pull branch `Hoang`,
 install dependencies, mount Drive, unzip `DFMM-Spotlight.zip`, and set `DATA`,
 `CKPT`, and `OUT`. Run commands from `/content/CS412-Fashion_Editing/code/TexFit`.
 
-The earlier `boundary` variant is a lightweight adaptation. For this proposal
-implementation, use `q3_full` instead. It uses the full training split and the
-same image-level validation split as `baseline`. Start with batch size 1
+The current focused `boundary` variant is a lightweight adaptation. This
+earlier proposal-faithful implementation uses `q3_full` and the full training
+split. It uses the same image-level validation split as `baseline`. Start with batch size 1
 because C1's full-resolution feature fusion adds GPU memory use.
 
 ### Train only the target categories
