@@ -1,8 +1,12 @@
 # ERLM experiments on Google Colab
 
-## Current method: full Q3 edges (`q3_full`)
+For the current single-weakness experiment, see
+[bag-refinement-colab.md](bag-refinement-colab.md). It freezes the released ERLM
+and trains a bag-only head to reduce mask spill.
 
-Our current ERLM improvement implements all three core Q3 modules from the
+## Earlier full Q3 edges experiment (`q3_full`)
+
+This earlier ERLM experiment implements all three core Q3 modules from the
 proposal. It loads the released ERLM checkpoint and fine-tunes Stage I; the
 TexFit diffusion model in Stage II stays fixed.
 
@@ -24,8 +28,8 @@ for the exact pilot, training, and evaluation commands. The optional native
 ## Earlier lightweight boundary experiment
 
 The `boundary` variant below is an earlier, smaller experiment. It is separate
-from the current `q3_full` method. The shared Colab setup on this page applies
-to both variants.
+from `q3_full` and the bag-only method. The shared Colab setup on this page
+applies to all three variants.
 
 This experiment focuses on one Q3 direction: an explicit boundary refiner.
 The released ERLM encoder and classifier are frozen. A small new head reads

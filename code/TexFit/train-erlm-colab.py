@@ -1,4 +1,4 @@
-"""Train baseline, lightweight boundary, or proposal-faithful full Q3 ERLM."""
+"""Train baseline, focused refiners, or proposal-faithful full Q3 ERLM."""
 
 import argparse
 import json
@@ -44,7 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data_root', required=True, type=Path)
     parser.add_argument('--checkpoint', required=True, type=Path)
-    parser.add_argument('--variant', choices=('baseline', 'boundary', 'q3_full'),
+    parser.add_argument('--variant', choices=('baseline', 'boundary', 'bag_refinement', 'q3_full'),
                         default='boundary')
     parser.add_argument('--output_dir', type=Path, default=Path('experiments/erlm_colab'))
     parser.add_argument('--opt', default='configs/region_gen.yml')
@@ -52,7 +52,7 @@ def main():
     parser.add_argument('--batch_size', type=int, default=2)
     parser.add_argument('--num_workers', type=int, default=2)
     parser.add_argument('--lr', type=float, default=None,
-                        help='Default: 1e-5 for baseline/full Q3, 1e-4 for boundary-only head.')
+                        help='Default: 1e-5 for baseline/full Q3, 1e-4 for frozen-base refiners.')
     parser.add_argument('--val_fraction', type=float, default=0.05)
     parser.add_argument('--train_fraction', type=float, default=1.0,
                         help='Image-level fraction of the remaining training split for a quick pilot.')
@@ -85,15 +85,17 @@ def main():
     opt = parse(args.opt, is_train=True)
     opt.update({
         'pretrained_model_path': str(args.checkpoint),
-        'use_boundary_refinement': args.variant == 'boundary',
+        'use_boundary_refinement': args.variant in ('boundary', 'bag_refinement'),
+        'bag_only_refinement': args.variant == 'bag_refinement',
         'use_q3_full': args.variant == 'q3_full',
-        'freeze_base': args.variant == 'boundary',
-        'dice_weight': 0.5 if args.variant == 'boundary' else 0.0,
-        'boundary_weight': 0.2 if args.variant in ('boundary', 'q3_full') else 0.0,
+        'freeze_base': args.variant in ('boundary', 'bag_refinement'),
+        'dice_weight': 0.5 if args.variant in ('boundary', 'bag_refinement') else 0.0,
+        'boundary_weight': 0.2 if args.variant in ('boundary', 'bag_refinement', 'q3_full') else 0.0,
         'lovasz_weight': 0.2 if args.variant == 'q3_full' else 0.0,
         'point_weight': 1.0 if args.variant == 'q3_full' else 0.0,
         'amp': True,
-        'lr': args.lr if args.lr is not None else (1e-4 if args.variant == 'boundary' else 1e-5),
+        'lr': args.lr if args.lr is not None else (
+            1e-4 if args.variant in ('boundary', 'bag_refinement') else 1e-5),
         'lr_decay': 'cos',
         'num_epochs': args.epochs,
     })
@@ -113,10 +115,19 @@ def main():
     weak_pairs = None
     if args.variant == 'boundary':
         train_indices, weak_pairs = targeted_indices(train_dataset, train_indices, args.seed)
+    elif args.variant == 'bag_refinement':
+        train_indices = [i for i in train_indices
+                         if train_dataset._cloth_texts[i]['type'] == 'bag']
+        weak_pairs = len(train_indices)
     elif args.target_only:
         train_indices = [i for i in train_indices
                          if train_dataset._cloth_texts[i]['type'] in WEAK_CATEGORIES]
         weak_pairs = len(train_indices)
+    if args.variant == 'bag_refinement':
+        val_indices = [i for i in val_indices
+                       if val_dataset._cloth_texts[i]['type'] == 'bag']
+        if not val_indices:
+            parser.error('No bag pairs in the validation split; change --seed')
     if len(train_indices) < args.batch_size:
         parser.error('Training subset has fewer pairs than --batch_size')
     loader_args = dict(num_workers=args.num_workers, pin_memory=torch.cuda.is_available())
@@ -143,6 +154,7 @@ def main():
         'train_fraction': args.train_fraction,
         'target_only': args.target_only,
         'target_categories': sorted(WEAK_CATEGORIES) if args.target_only else None,
+        'train_category': 'bag' if args.variant == 'bag_refinement' else None,
         'weak_pairs': weak_pairs,
         'trainable_parameters': trainable_parameters,
         'train_pairs': len(train_indices),
@@ -172,15 +184,19 @@ def main():
             val_loader, desc=f'{args.variant} val {epoch + 1}/{args.epochs}',
             unit='batch', dynamic_ncols=True, leave=False)
         metrics = model.evaluate_iou(val_progress)
-        selection_metric = ('small_iou' if args.variant in ('boundary', 'q3_full')
-                            else 'category_iou')
+        selection_metric = ('bag_iou' if args.variant == 'bag_refinement' else
+                            'small_iou' if args.variant in ('boundary', 'q3_full') else
+                            'category_iou')
         record = {'epoch': epoch + 1, 'lr': lr,
                   'selection_metric': selection_metric, **metrics}
+        if args.variant == 'bag_refinement':
+            record['bag_iou'] = metrics['weak_category_iou']['bag']
         history.append(record)
         print(json.dumps(record), flush=True)
         # The targeted refiner is selected on the weakness it is meant to fix.
-        if metrics[selection_metric] > best_score:
-            best_score = metrics[selection_metric]
+        score = record[selection_metric]
+        if score > best_score:
+            best_score = score
             model.save_network(str(run_dir / 'best.pth'))
             (run_dir / 'best_metrics.json').write_text(json.dumps(record, indent=2))
         (run_dir / 'history.json').write_text(json.dumps(history, indent=2))

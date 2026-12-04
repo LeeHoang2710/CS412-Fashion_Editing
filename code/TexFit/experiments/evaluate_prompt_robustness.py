@@ -91,6 +91,8 @@ def main():
     parser.add_argument('--variant_names', default='exact_dataset_prompt,category_only,natural_instruction')
     parser.add_argument('--boundary_refinement', action='store_true',
                         help='Enable the boundary refiner when evaluating its checkpoint.')
+    parser.add_argument('--bag_refinement', action='store_true',
+                        help='Enable the bag-only refiner; other categories use original ERLM logits.')
     parser.add_argument('--q3_full', action='store_true',
                         help='Enable C1+C2+C3 and PointRend for a full-Q3 checkpoint.')
     args = parser.parse_args()
@@ -117,7 +119,8 @@ def main():
 
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
-    opt['use_boundary_refinement'] = args.boundary_refinement
+    opt['use_boundary_refinement'] = args.boundary_refinement or args.bag_refinement
+    opt['bag_only_refinement'] = args.bag_refinement
     opt['use_q3_full'] = args.q3_full
     model = create_model(dict_to_nonedict(opt))
     model.load_network()
@@ -150,7 +153,9 @@ def main():
                 text_inputs = clip.tokenize(texts).to(device)
                 with torch.no_grad():
                     text_embedding = model.clip.encode_text(text_inputs)
-                    seg_logits = model.predict_logits(image_tensor, text_embedding)
+                    seg_logits = model.predict_logits(
+                        image_tensor, text_embedding,
+                        [row['category'] for row in batch_records])
                 predictions = seg_logits.argmax(dim=1).cpu().numpy() > 0
                 synchronize(device)
                 variant_seconds[variant_name] += time.perf_counter() - started

@@ -1,4 +1,5 @@
 import argparse
+import re
 
 import torch
 import clip
@@ -31,6 +32,8 @@ def main():
     parser.add_argument('--erlm_model_path', type=str, help='Path to ERLM model.', required=True)
     parser.add_argument('--erlm_boundary_refinement', action='store_true',
                         help='Load the boundary refiner from an improved ERLM checkpoint.')
+    parser.add_argument('--erlm_bag_refinement', action='store_true',
+                        help='Load a bag-only refiner; other prompts use original ERLM logits.')
     parser.add_argument('--erlm_q3_full', action='store_true',
                         help='Load C1+C2+C3 and PointRend from a full-Q3 checkpoint.')
     parser.add_argument('--texfit_model_path', type=str, help='Path to TexFit model.', required=True)
@@ -38,7 +41,9 @@ def main():
     args = parser.parse_args()
     opt = parse(args.opt, is_train=True)
     opt['pretrained_model_path'] = args.erlm_model_path
-    opt['use_boundary_refinement'] = args.erlm_boundary_refinement
+    opt['use_boundary_refinement'] = (args.erlm_boundary_refinement or
+                                      args.erlm_bag_refinement)
+    opt['bag_only_refinement'] = args.erlm_bag_refinement
     opt['use_q3_full'] = args.erlm_q3_full
 
     # convert to NoneDict, which returns None for missing keys
@@ -60,7 +65,8 @@ def main():
 
     with torch.no_grad():
         text_embedding = model.clip.encode_text(text_inputs)
-        seg_logits = model.predict_logits(img, text_embedding)
+        category = 'bag' if re.search(r'\b(?:bag|handbag)\b', text.lower()) else ''
+        seg_logits = model.predict_logits(img, text_embedding, [category])
     seg_pred = seg_logits.argmax(dim=1)
     seg_pred = seg_pred.cpu().numpy()[0]
     seg_img = Image.fromarray(np.uint8(seg_pred * 255))
