@@ -1,0 +1,143 @@
+{
+  "num_annotation_rows": 2379,
+  "device": "mps",
+  "overall": {
+    "exact_dataset_prompt": {
+      "iou": 0.91718,
+      "precision": 0.95133,
+      "recall": 0.95576,
+      "pred_area_fraction": 0.07458,
+      "gt_area_fraction": 0.07446
+    }
+  },
+  "by_category": {
+    "exact_dataset_prompt": {
+      "shirt": {
+        "iou": 0.91006,
+        "precision": 0.94239,
+        "recall": 0.95992,
+        "pred_area_fraction": 0.07036,
+        "gt_area_fraction": 0.06986
+      },
+      "pants": {
+        "iou": 0.93565,
+        "precision": 0.96408,
+        "recall": 0.96227,
+        "pred_area_fraction": 0.07109,
+        "gt_area_fraction": 0.07109
+      },
+      "T-shirt": {
+        "iou": 0.95117,
+        "precision": 0.97819,
+        "recall": 0.97182,
+        "pred_area_fraction": 0.07778,
+        "gt_area_fraction": 0.0783
+      },
+      "trousers": {
+        "iou": 0.94512,
+        "precision": 0.97006,
+        "recall": 0.97165,
+        "pred_area_fraction": 0.09174,
+        "gt_area_fraction": 0.09168
+      },
+      "belt": {
+        "iou": 0.68906,
+        "precision": 0.79179,
+        "recall": 0.81064,
+        "pred_area_fraction": 0.02433,
+        "gt_area_fraction": 0.02502
+      },
+      "outer clothing": {
+        "iou": 0.91273,
+        "precision": 0.95303,
+        "recall": 0.95555,
+        "pred_area_fraction": 0.09219,
+        "gt_area_fraction": 0.09262
+      },
+      "sweater": {
+        "iou": 0.87805,
+        "precision": 0.9141,
+        "recall": 0.94238,
+        "pred_area_fraction": 0.06583,
+        "gt_area_fraction": 0.06639
+      },
+      "upper clothing": {
+        "iou": 0.92297,
+        "precision": 0.95278,
+        "recall": 0.96697,
+        "pred_area_fraction": 0.06222,
+        "gt_area_fraction": 0.0607
+      },
+      "lower clothing": {
+        "iou": 0.96472,
+        "precision": 0.98296,
+        "recall": 0.98107,
+        "pred_area_fraction": 0.07587,
+        "gt_area_fraction": 0.07603
+      },
+      "shorts": {
+        "iou": 0.92647,
+        "precision": 0.96189,
+        "recall": 0.95196,
+        "pred_area_fraction": 0.03458,
+        "gt_area_fraction": 0.03496
+      },
+      "bag": {
+        "iou": 0.78632,
+        "precision": 0.88541,
+        "recall": 0.86006,
+        "pred_area_fraction": 0.02513,
+        "gt_area_fraction": 0.02492
+      },
+      "sunglasses": {
+        "iou": 0.86486,
+        "precision": 0.9414,
+        "recall": 0.91678,
+        "pred_area_fraction": 0.00276,
+        "gt_area_fraction": 0.00284
+      },
+      "tank shirt": {
+        "iou": 0.94122,
+        "precision": 0.96224,
+        "recall": 0.97626,
+        "pred_area_fraction": 0.05134,
+        "gt_area_fraction": 0.05069
+      },
+      "tank top": {
+        "iou": 0.94082,
+        "precision": 0.96661,
+        "recall": 0.97194,
+        "pred_area_fraction": 0.05285,
+        "gt_area_fraction": 0.05321
+      },
+      "dress": {
+        "iou": 0.95397,
+        "precision": 0.97177,
+        "recall": 0.97878,
+        "pred_area_fraction": 0.13589,
+        "gt_area_fraction": 0.13488
+      },
+      "glasses": {
+        "iou": 0.89933,
+        "precision": 0.96154,
+        "recall": 0.93349,
+        "pred_area_fraction": 0.00323,
+        "gt_area_fraction": 0.0033
+      },
+      "rompers": {
+        "iou": 0.96861,
+        "precision": 0.97946,
+        "recall": 0.9887,
+        "pred_area_fraction": 0.13957,
+        "gt_area_fraction": 0.13848
+      },
+      "skirt": {
+        "iou": 0.96439,
+        "precision": 0.98574,
+        "recall": 0.97811,
+        "pred_area_fraction": 0.09114,
+        "gt_area_fraction": 0.0915
+      }
+    }
+  }
+}
