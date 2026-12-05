@@ -35,7 +35,10 @@ class ERLM():
         clip_model, _ = clip.load('ViT-B/32', device=torch.device("cpu"))
         self.clip = clip_model.to(self.device)
         self.encoder = AttrUNet(
-            in_channels=opt['encoder_in_channels'], attr_embedding=opt['text_embedding_dim']).to(self.device)
+            in_channels=opt['encoder_in_channels'],
+            attr_embedding=opt['text_embedding_dim'],
+            text_film=bool(opt['text_film']),
+            film_hidden=opt['film_hidden'] or 256).to(self.device)
         self.decoder = FCNHead(
             in_channels=opt['fc_in_channels'],
             in_index=opt['fc_in_index'],
@@ -51,21 +54,36 @@ class ERLM():
         self.palette = [[0, 0, 0], [255, 255, 255]]
 
     def init_training_settings(self):
-        optim_params = []
+        # Pretrained weights (UNet + FCN head) train at `lr`; the new FiLM
+        # layers, which start at zero, train at `lr * new_param_lr_mult`.
+        base_params, new_params = [], []
+        named = list(self.encoder.named_parameters()) + list(
+            self.decoder.named_parameters())
+        for name, v in named:
+            if not v.requires_grad:
+                continue
+            (new_params if 'film' in name else base_params).append(v)
 
-        for v in self.encoder.parameters():
-            if v.requires_grad:
-                optim_params.append(v)
-        for v in self.decoder.parameters():
-            if v.requires_grad:
-                optim_params.append(v)
-        # set up optimizers
+        param_groups = [{'params': base_params, 'lr_mult': 1.0}]
+        if new_params:
+            param_groups.append({
+                'params': new_params,
+                'lr_mult': self.opt['new_param_lr_mult'] or 1.0})
+        for group in param_groups:
+            group['lr'] = self.opt['lr'] * group['lr_mult']
         self.optimizer = torch.optim.Adam(
-            optim_params,
+            param_groups,
             self.opt['lr'],
             weight_decay=self.opt['weight_decay'])
         self.log_dict = OrderedDict()
         self.entropy_loss = CrossEntropyLoss().to(self.device)
+
+        # Mixed precision (fp16 autocast + loss scaling), CUDA only.
+        self.use_amp = bool(self.opt['amp']) and self.device.type == 'cuda'
+        if hasattr(torch, 'amp') and hasattr(torch.amp, 'GradScaler'):
+            self.scaler = torch.amp.GradScaler('cuda', enabled=self.use_amp)
+        else:
+            self.scaler = torch.cuda.amp.GradScaler(enabled=self.use_amp)
 
     def feed_data(self, data):
         self.image = data['image'].to(self.device)
@@ -79,16 +97,29 @@ class ERLM():
         self.encoder.train()
         self.decoder.train()
 
-        self.text_enc = self.encoder(self.image, self.text)
-        self.seg_logits = self.decoder(self.text_enc)
-
-        loss = self.entropy_loss(self.seg_logits, self.mask)
+        # The text condition enters inside the encoder: tiled CLIP vector
+        # concatenated at every encoder stage (official) plus, when
+        # `text_film` is on, FiLM after every encoder and decoder stage.
+        with torch.autocast(device_type=self.device.type,
+                            dtype=torch.float16, enabled=self.use_amp):
+            self.text_enc = self.encoder(self.image, self.text)
+            self.seg_logits = self.decoder(self.text_enc)
+            loss = self.entropy_loss(self.seg_logits.float(), self.mask)
 
         self.optimizer.zero_grad()
-        loss.backward()
-        self.optimizer.step()
+        self.scaler.scale(loss).backward()
+        grad_norm = None
+        if self.opt['grad_clip']:
+            self.scaler.unscale_(self.optimizer)
+            grad_norm = torch.nn.utils.clip_grad_norm_(
+                [p for g in self.optimizer.param_groups for p in g['params']],
+                self.opt['grad_clip'])
+        self.scaler.step(self.optimizer)
+        self.scaler.update()
 
-        self.log_dict['loss_total'] = loss
+        self.log_dict['loss_total'] = loss.detach()
+        if grad_norm is not None:
+            self.log_dict['grad_norm'] = grad_norm.detach()
 
     def inference(self, data_loader, save_dir):
         self.encoder.eval()
@@ -160,7 +191,7 @@ class ERLM():
             raise ValueError('Unknown lr mode {}'.format(self.opt['lr_decay']))
         # set learning rate
         for param_group in self.optimizer.param_groups:
-            param_group['lr'] = lr
+            param_group['lr'] = lr * param_group.get('lr_mult', 1.0)
 
         return lr
 
@@ -174,12 +205,26 @@ class ERLM():
 
         torch.save(save_dict, save_path)
 
-    def load_network(self):
+    def load_network(self, strict=True):
+        """Load encoder and decoder weights.
+
+        strict=False is for fine-tuning a model with new layers (e.g. FiLM)
+        from the official checkpoint: only the new layers may be missing.
+        """
         checkpoint = torch.load(
             self.opt['pretrained_model_path'], map_location=self.device)
 
-        self.encoder.load_state_dict(
-            checkpoint['encoder'], strict=True)
+        result = self.encoder.load_state_dict(
+            checkpoint['encoder'], strict=strict)
+        if not strict:
+            bad_missing = [k for k in result.missing_keys if 'film' not in k]
+            if bad_missing or result.unexpected_keys:
+                raise RuntimeError(
+                    f'Checkpoint mismatch beyond new layers: missing '
+                    f'{bad_missing}, unexpected {result.unexpected_keys}')
+            logger.info(
+                f'Loaded {self.opt["pretrained_model_path"]}; '
+                f'{len(result.missing_keys)} new tensors left at init.')
         self.encoder.eval()
 
         self.decoder.load_state_dict(

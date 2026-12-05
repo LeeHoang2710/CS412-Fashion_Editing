@@ -40,11 +40,6 @@ A full run on MPS takes about 12 minutes. Drop `--variant_names` to also run the
 
 There is no test suite or linter.
 
-## Architecture
-
-1. **Stage I, ERLM** (`models/erlm_model.py`): the text prompt goes through a frozen CLIP ViT-B/32 to get a 512-d embedding. `AttrUNet` (`models/archs/unet_arch.py`) takes the image downsampled 2× (to 256×512) and is conditioned on that embedding. `FCNHead` (`models/archs/fcn_arch.py`) then outputs 2-class logits; argmax gives the edit mask. Only the UNet and FCN head are trained, with cross-entropy loss and Adam.
-2. **Stage II**: `StableDiffusionInpaintPipeline` loaded from `texfit-model`, run at 256×512 with the ERLM mask. The output is composited back onto the original, so pixels outside the mask stay unchanged. The seed is fixed at 2023.
-
 ## Gotchas
 
 - `/path/to` placeholders in `configs/*.yml` and `dataset/dfmm_spotlight_hf/dfmm_spotlight_hf.py` are read only by the training scripts. The evaluation and inference scripts take paths as arguments.

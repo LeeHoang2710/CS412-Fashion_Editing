@@ -6,7 +6,7 @@ import torch
 import jsonlines
 import torch.utils.data as data
 from PIL import Image
-from random import choice
+from random import choice, random
 
 CLOTH_TYPES = ['tank top', 'tank shirt', 'T-shirt', 'shirt', 'sweater', 'upper clothing',
                'pants', 'shorts', 'trousers', 'skirt', 'lower clothing', 'outer clothing',
@@ -22,7 +22,8 @@ def check_cloth_type(text):
 
 class DFMMSpotlight(data.Dataset):
 
-    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2):
+    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2,
+                 own_text_prob=0.0):
         self._mask_path = mask_dir
         self._image_path = img_dir
         self._mask_fnames = []
@@ -34,6 +35,9 @@ class DFMMSpotlight(data.Dataset):
             self._cloth_text_groups[cloth_type] = set()
 
         self.downsample_factor = downsample_factor
+        # Probability of keeping the pair's own sentence instead of a random
+        # sentence of the same category (0 = official behaviour).
+        self.own_text_prob = own_text_prob
 
         # load text-region pair data
         assert os.path.exists(ann_file)
@@ -79,7 +83,7 @@ class DFMMSpotlight(data.Dataset):
         mask = self._load_mask(index)
         image = self._load_image(index)
         text_info = self._cloth_texts[index]
-        if text_info['type']:
+        if text_info['type'] and random() >= self.own_text_prob:
             text = choice(list(self._cloth_text_groups[text_info['type']]))
         else:
             text = text_info['text']

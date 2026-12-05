@@ -36,7 +36,8 @@ def main():
     train_dataset = DFMMSpotlight(
         mask_dir=opt['mask_dir'],
         img_dir=opt['train_img_dir'],
-        ann_file=opt['train_ann_file'])
+        ann_file=opt['train_ann_file'],
+        own_text_prob=opt['own_text_prob'] or 0.0)
     train_loader = torch.utils.data.DataLoader(
         dataset=train_dataset,
         batch_size=opt['batch_size'],
@@ -63,6 +64,11 @@ def main():
     best_acc = 0
 
     model = create_model(opt)
+    if opt['pretrained_model_path']:
+        # Fine-tune: start from the checkpoint; new layers (FiLM) stay at
+        # their zero init, so epoch 0 reproduces the checkpoint.
+        model.load_network(strict=False)
+        logger.info(f"Fine-tuning from {opt['pretrained_model_path']}.")
 
     data_time, iter_time = 0, 0
     current_iter = 0
@@ -92,7 +98,8 @@ def main():
             data_time = time.time()
             iter_time = time.time()
 
-        if epoch % opt['val_freq'] == 0:
+        is_last_epoch = epoch == opt['num_epochs'] - 1
+        if epoch % opt['val_freq'] == 0 or is_last_epoch:
             save_dir = f'{opt["path"]["visualization"]}/testset/epoch_{epoch:03d}'
             os.makedirs(save_dir, exist_ok=opt['debug'])
             test_acc = model.inference(test_loader, save_dir)

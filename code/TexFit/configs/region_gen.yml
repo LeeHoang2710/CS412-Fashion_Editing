@@ -7,11 +7,11 @@ gpu_ids: [0]
 # dataset configs
 batch_size: 8
 num_workers: 4
-mask_dir: /path/to/DFMM-Spotlight/mask
-train_img_dir: /path/to/DFMM-Spotlight/train_images
-test_img_dir: /path/to/DFMM-Spotlight/test_images
-train_ann_file: /path/to/DFMM-Spotlight/mask_ann/train_ann_file.jsonl
-test_ann_file: /path/to/DFMM-Spotlight/mask_ann/test_ann_file.jsonl
+mask_dir: data/DFMM-Spotlight/mask
+train_img_dir: data/DFMM-Spotlight/train_images
+test_img_dir: data/DFMM-Spotlight/test_images
+train_ann_file: data/DFMM-Spotlight/mask_ann/train_ann_file.jsonl
+test_ann_file: data/DFMM-Spotlight/mask_ann/test_ann_file.jsonl
 downsample_factor: 2
 
 model_type: ERLM

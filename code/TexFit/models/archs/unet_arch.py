@@ -584,7 +584,9 @@ class AttrUNet(nn.Module):
                  upsample_cfg=dict(type='InterpConv'),
                  norm_eval=False,
                  dcn=None,
-                 plugins=None):
+                 plugins=None,
+                 text_film=False,
+                 film_hidden=256):
         super(AttrUNet, self).__init__()
         assert dcn is None, 'Not implemented yet.'
         assert plugins is None, 'Not implemented yet.'
@@ -665,10 +667,41 @@ class AttrUNet(nn.Module):
             self.encoder.append((nn.Sequential(*enc_conv_block)))
             in_channels = base_channels * 2**i
 
+        # A1 (proposal): FiLM text conditioning after every encoder and
+        # decoder stage. The heads are zero-initialised, so a model loaded
+        # from the official checkpoint starts out identical to it.
+        self.text_film = text_film
+        if text_film:
+            self.film_trunk = nn.Sequential(
+                nn.LayerNorm(attr_embedding),
+                nn.Linear(attr_embedding, film_hidden),
+                nn.SiLU())
+            # encoder[i] outputs base * 2**i channels, decoder[i] the same
+            # for i < num_stages - 1.
+            self.enc_film = nn.ModuleList([
+                self._zero_linear(film_hidden, 2 * base_channels * 2**i)
+                for i in range(num_stages)])
+            self.dec_film = nn.ModuleList([
+                self._zero_linear(film_hidden, 2 * base_channels * 2**i)
+                for i in range(num_stages - 1)])
+
+    @staticmethod
+    def _zero_linear(in_features, out_features):
+        layer = nn.Linear(in_features, out_features)
+        nn.init.zeros_(layer.weight)
+        nn.init.zeros_(layer.bias)
+        return layer
+
+    @staticmethod
+    def _apply_film(x, film_params):
+        gamma, beta = film_params.chunk(2, dim=1)
+        return x * (1 + gamma[:, :, None, None]) + beta[:, :, None, None]
+
     def forward(self, x, attr_embedding):
         enc_outs = []
         Be, Ce = attr_embedding.size()
-        for enc in self.encoder:
+        film_h = self.film_trunk(attr_embedding) if self.text_film else None
+        for i, enc in enumerate(self.encoder):
             _, _, H, W = x.size()
             x = enc(
                 torch.cat([
@@ -676,10 +709,14 @@ class AttrUNet(nn.Module):
                     attr_embedding.view(Be, Ce, 1, 1).expand((Be, Ce, H, W))
                 ],
                           dim=1))
+            if self.text_film:
+                x = self._apply_film(x, self.enc_film[i](film_h))
             enc_outs.append(x)
         dec_outs = [x]
         for i in reversed(range(len(self.decoder))):
             x = self.decoder[i](enc_outs[i], x)
+            if self.text_film:
+                x = self._apply_film(x, self.dec_film[i](film_h))
             dec_outs.append(x)
 
         return dec_outs

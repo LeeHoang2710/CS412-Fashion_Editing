@@ -1,0 +1,51 @@
+# Control run ("baseline-ft"): same fine-tuning schedule and data, no FiLM.
+name: region-gen-baseline-ft
+use_tb_logger: false
+debug_path: False
+set_CUDA_VISIBLE_DEVICES: True
+gpu_ids: [0]
+
+# dataset configs (Colab: dataset unzipped to local disk, not read from Drive)
+batch_size: 8
+num_workers: 2
+mask_dir: /content/DFMM-Spotlight/mask
+train_img_dir: /content/DFMM-Spotlight/train_images
+test_img_dir: /content/DFMM-Spotlight/test_images
+train_ann_file: /content/DFMM-Spotlight/mask_ann/train_ann_file.jsonl
+test_ann_file: /content/DFMM-Spotlight/mask_ann/test_ann_file.jsonl
+downsample_factor: 2
+# 0 = official sampling (random sentence of the same category);
+# 0.5 = half of the time the pair's own sentence, so attributes carry signal.
+own_text_prob: 0.5
+
+model_type: ERLM
+text_embedding_dim: 512
+encoder_in_channels: 3
+fc_in_channels: 64
+fc_in_index: 4
+fc_channels: 64
+fc_num_convs: 1
+fc_concat_input: False
+fc_dropout_ratio: 0.1
+fc_num_classes: 2
+fc_align_corners: False
+
+# text condition
+text_film: false
+film_hidden: 256
+
+# fine-tuning
+pretrained_model_path: checkpoints/region_generation_epoch60.pth
+lr: !!float 1e-5          # pretrained UNet (encoder + decoder) and FCN head
+new_param_lr_mult: 10     # FiLM layers train at 1e-4
+grad_clip: 1.0
+
+# training configs
+val_freq: 4               # also validates and saves at the last epoch
+print_freq: 100
+weight_decay: 0
+manual_seed: 2023
+num_epochs: 8
+lr_decay: step
+gamma: 0.1
+step: 6
