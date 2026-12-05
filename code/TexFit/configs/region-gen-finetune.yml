@@ -1,0 +1,47 @@
+# Fine-tune the official ERLM checkpoint with cross-entropy + Dice loss and
+# horizontal flips. Paths are placeholders: the Colab notebook
+# (experiments/train-erlm-colab.ipynb) writes a copy with the real ones.
+name: region-gen-finetune-dice
+use_tb_logger: false
+debug_path: False
+set_CUDA_VISIBLE_DEVICES: True
+gpu_ids: [0]
+
+# dataset configs
+batch_size: 4
+num_workers: 2
+mask_dir: /path/to/DFMM-Spotlight/mask
+train_img_dir: /path/to/DFMM-Spotlight/train_images
+test_img_dir: /path/to/DFMM-Spotlight/test_images
+train_ann_file: /path/to/DFMM-Spotlight/mask_ann/train_ann_file.jsonl
+test_ann_file: /path/to/DFMM-Spotlight/mask_ann/test_ann_file.jsonl
+downsample_factor: 2
+flip_prob: 0.5
+
+model_type: ERLM
+text_embedding_dim: 512
+encoder_in_channels: 3
+fc_in_channels: 64
+fc_in_index: 4
+fc_channels: 64
+fc_num_convs: 1
+fc_concat_input: False
+fc_dropout_ratio: 0.1
+fc_num_classes: 2
+fc_align_corners: False
+
+# fine-tuning
+pretrained_model_path: checkpoints/region_generation_epoch60.pth
+# true: continue after the last epoch saved in the run folder (training-state.pth)
+resume: false
+dice_loss_weight: 1.0
+
+# training configs
+val_freq: 0       # no validation during training; evaluate checkpoints with evaluate_prompt_robustness.py
+save_freq: 1      # checkpoint every epoch
+print_freq: 100
+weight_decay: 0
+manual_seed: 2023
+num_epochs: 10
+lr: !!float 1e-5
+lr_decay: cos

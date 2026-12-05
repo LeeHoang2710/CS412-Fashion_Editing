@@ -62,8 +62,10 @@ def parse(opt_path, is_train=True):
             experiments_path = 'experiments_debug'
         else:
             experiments_path = 'experiments'
-        experiments_root = osp.join(opt['path']['root'], experiments_path,
-                                        opt['name'])
+        # experiments_root in the config (e.g. a Google Drive folder) overrides
+        # the default experiments/<name> folder.
+        experiments_root = opt.get('experiments_root') or osp.join(
+            opt['path']['root'], experiments_path, opt['name'])
         opt['path']['experiments_root'] = experiments_root
         opt['path']['models'] = osp.join(experiments_root, 'models')
         opt['path']['log'] = experiments_root

@@ -77,7 +77,8 @@ def init_tb_logger(log_dir):
     return tb_logger
 
 
-def get_root_logger(logger_name='base', log_level=logging.INFO, log_file=None):
+def get_root_logger(logger_name='base', log_level=logging.INFO, log_file=None,
+                    file_mode='w'):
     """Get the root logger.
 
     The logger will be initialized if it has not been initialized. By default a
@@ -88,6 +89,7 @@ def get_root_logger(logger_name='base', log_level=logging.INFO, log_file=None):
         logger_name (str): root logger name. Default: base.
         log_file (str | None): The log filename. If specified, a FileHandler
             will be added to the root logger.
+        file_mode (str): 'w' starts a new log file, 'a' appends to it.
         log_level (int): The root logger level. Note that only the process of
             rank 0 is affected, while other processes will set the level to
             "Error" and be silent most of the time.
@@ -104,7 +106,7 @@ def get_root_logger(logger_name='base', log_level=logging.INFO, log_file=None):
     logging.basicConfig(format=format_str, level=log_level)
 
     if log_file is not None:
-        file_handler = logging.FileHandler(log_file, 'w')
+        file_handler = logging.FileHandler(log_file, file_mode)
         file_handler.setFormatter(logging.Formatter(format_str))
         file_handler.setLevel(log_level)
         logger.addHandler(file_handler)

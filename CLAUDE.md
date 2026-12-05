@@ -48,8 +48,8 @@ There is no test suite or linter.
 ## Gotchas
 
 - `/path/to` placeholders in `configs/*.yml` and `dataset/dfmm_spotlight_hf/dfmm_spotlight_hf.py` are read only by the training scripts. The evaluation and inference scripts take paths as arguments.
-- `train_erlm.py` never loads a checkpoint (it trains from scratch). Fine-tuning needs `model.load_network()` after `create_model` (it reads `opt['pretrained_model_path']`).
-- `train_erlm.py` validates every `val_freq` epochs on the **whole test set**, using pixel accuracy (not IoU), and writes a visualization for every test pair. To get numbers comparable with the baseline, evaluate the final checkpoint with `evaluate_prompt_robustness.py`.
+- `train_erlm.py` trains from scratch unless the config sets `pretrained_model_path` (then it fine-tunes from that checkpoint). Fine-tuning setup: `configs/region-gen-finetune.yml` (CE + Dice loss, horizontal flip), run on Colab with `experiments/train-erlm-colab.ipynb`; check the changes with `python experiments/check-erlm-finetune.py`.
+- `train_erlm.py` validates every `val_freq` epochs (0 turns it off) on the **whole test set**, using pixel accuracy (not IoU), and writes a visualization for every test pair. To get numbers comparable with the baseline, evaluate the final checkpoint with `evaluate_prompt_robustness.py`.
 - The eval scripts import `load_image` from `pipeline.py`, which imports `diffusers` at the top, so `diffusers` must be installed even for ERLM-only work.
 - The clothing category list (`CLOTH_TYPES`) is duplicated in `dataset/dfmm_spotlight.py` and `experiments/evaluate_prompt_robustness.py`.
 - On Colab, unzip the dataset to local disk; reading about 35k small files from Google Drive is very slow.

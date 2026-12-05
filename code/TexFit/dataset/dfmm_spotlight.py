@@ -6,7 +6,7 @@ import torch
 import jsonlines
 import torch.utils.data as data
 from PIL import Image
-from random import choice
+from random import choice, random
 
 CLOTH_TYPES = ['tank top', 'tank shirt', 'T-shirt', 'shirt', 'sweater', 'upper clothing',
                'pants', 'shorts', 'trousers', 'skirt', 'lower clothing', 'outer clothing',
@@ -22,7 +22,8 @@ def check_cloth_type(text):
 
 class DFMMSpotlight(data.Dataset):
 
-    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2):
+    def __init__(self, mask_dir, img_dir, ann_file, downsample_factor=2,
+                 flip_prob=0.0):
         self._mask_path = mask_dir
         self._image_path = img_dir
         self._mask_fnames = []
@@ -34,6 +35,8 @@ class DFMMSpotlight(data.Dataset):
             self._cloth_text_groups[cloth_type] = set()
 
         self.downsample_factor = downsample_factor
+        # Chance of a horizontal flip of image and mask together (training only).
+        self.flip_prob = flip_prob
 
         # load text-region pair data
         assert os.path.exists(ann_file)
@@ -87,6 +90,9 @@ class DFMMSpotlight(data.Dataset):
         mask = mask / 255
         mask = torch.LongTensor(mask)
         image = torch.from_numpy(image)
+        if self.flip_prob > 0 and random() < self.flip_prob:
+            image = torch.flip(image, dims=[2])
+            mask = torch.flip(mask, dims=[1])
 
         return_dict = {
             'mask': mask,

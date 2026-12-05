@@ -12,6 +12,7 @@ from models.archs.fcn_arch import FCNHead
 from models.archs.unet_arch import AttrUNet
 from models.losses.accuracy import accuracy
 from models.losses.cross_entropy_loss import CrossEntropyLoss
+from models.losses.dice_loss import DiceLoss
 
 logger = logging.getLogger('base')
 
@@ -66,6 +67,9 @@ class ERLM():
             weight_decay=self.opt['weight_decay'])
         self.log_dict = OrderedDict()
         self.entropy_loss = CrossEntropyLoss().to(self.device)
+        # 0 (or unset) keeps the original cross-entropy-only training.
+        self.dice_loss_weight = self.opt.get('dice_loss_weight') or 0
+        self.dice_loss = DiceLoss().to(self.device)
 
     def feed_data(self, data):
         self.image = data['image'].to(self.device)
@@ -82,7 +86,13 @@ class ERLM():
         self.text_enc = self.encoder(self.image, self.text)
         self.seg_logits = self.decoder(self.text_enc)
 
-        loss = self.entropy_loss(self.seg_logits, self.mask)
+        loss_ce = self.entropy_loss(self.seg_logits, self.mask)
+        loss = loss_ce
+        if self.dice_loss_weight > 0:
+            loss_dice = self.dice_loss(self.seg_logits, self.mask)
+            loss = loss + self.dice_loss_weight * loss_dice
+            self.log_dict['loss_ce'] = loss_ce
+            self.log_dict['loss_dice'] = loss_dice
 
         self.optimizer.zero_grad()
         loss.backward()
@@ -174,9 +184,21 @@ class ERLM():
 
         torch.save(save_dict, save_path)
 
-    def load_network(self):
+    def save_training_state(self, save_path, epoch):
+        """Save what resuming needs besides the weights: optimizer state and epoch.
+        """
+        torch.save({'epoch': epoch, 'optimizer': self.optimizer.state_dict()}, save_path)
+
+    def load_training_state(self, load_path):
+        """Load the optimizer state and return the last finished epoch.
+        """
+        state = torch.load(load_path, map_location=self.device)
+        self.optimizer.load_state_dict(state['optimizer'])
+        return state['epoch']
+
+    def load_network(self, load_path=None):
         checkpoint = torch.load(
-            self.opt['pretrained_model_path'], map_location=self.device)
+            load_path or self.opt['pretrained_model_path'], map_location=self.device)
 
         self.encoder.load_state_dict(
             checkpoint['encoder'], strict=True)

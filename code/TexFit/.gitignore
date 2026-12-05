@@ -3,6 +3,7 @@ __pycache__/
 experiments/*
 !experiments/*.py
 !experiments/*.jsonl
+!experiments/*.ipynb
 !experiments/*.md
 tb_logger/*
 sd-model-finetuned/*

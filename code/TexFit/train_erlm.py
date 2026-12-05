@@ -18,11 +18,16 @@ def main():
     args = parser.parse_args()
     opt = parse(args.opt, is_train=True)
 
+    # resume: true continues after the last epoch saved in the run folder
+    state_path = osp.join(opt['path']['experiments_root'], 'training-state.pth')
+    resuming = bool(opt.get('resume')) and osp.isfile(state_path)
+
     # mkdir and loggers
     make_exp_dirs(opt)
     log_file = osp.join(opt['path']['log'], f"train_{opt['name']}.log")
     logger = get_root_logger(
-        logger_name='base', log_level=logging.INFO, log_file=log_file)
+        logger_name='base', log_level=logging.INFO, log_file=log_file,
+        file_mode='a' if resuming else 'w')
     logger.info(dict2str(opt))
     # initialize tensorboard logger
     tb_logger = None
@@ -36,7 +41,8 @@ def main():
     train_dataset = DFMMSpotlight(
         mask_dir=opt['mask_dir'],
         img_dir=opt['train_img_dir'],
-        ann_file=opt['train_ann_file'])
+        ann_file=opt['train_ann_file'],
+        flip_prob=opt['flip_prob'] or 0.0)
     train_loader = torch.utils.data.DataLoader(
         dataset=train_dataset,
         batch_size=opt['batch_size'],
@@ -63,14 +69,25 @@ def main():
     best_acc = 0
 
     model = create_model(opt)
+    start_epoch = 0
+    if resuming:
+        # Weights, optimizer state and learning-rate schedule continue after the last saved epoch.
+        last_epoch = model.load_training_state(state_path)
+        model.load_network(f"{opt['path']['models']}/region_generation_epoch{last_epoch}.pth")
+        start_epoch = last_epoch + 1
+        logger.info(f'Resumed after epoch {last_epoch}, continuing at epoch {start_epoch}.')
+    elif opt['pretrained_model_path']:
+        # Fine-tune from an existing checkpoint instead of training from scratch.
+        model.load_network()
+        logger.info(f"Loaded pretrained model from {opt['pretrained_model_path']}.")
 
     data_time, iter_time = 0, 0
-    current_iter = 0
+    current_iter = start_epoch * len(train_loader)
 
     # create message logger (formatted outputs)
     msg_logger = MessageLogger(opt, current_iter, tb_logger)
 
-    for epoch in range(opt['num_epochs']):
+    for epoch in range(start_epoch, opt['num_epochs']):
         lr = model.update_learning_rate(epoch)
 
         for _, batch_data in enumerate(train_loader):
@@ -92,7 +109,8 @@ def main():
             data_time = time.time()
             iter_time = time.time()
 
-        if epoch % opt['val_freq'] == 0:
+        # val_freq 0 skips validation (it writes a picture for every test pair).
+        if opt['val_freq'] and epoch % opt['val_freq'] == 0:
             save_dir = f'{opt["path"]["visualization"]}/testset/epoch_{epoch:03d}'
             os.makedirs(save_dir, exist_ok=opt['debug'])
             test_acc = model.inference(test_loader, save_dir)
@@ -107,9 +125,14 @@ def main():
             logger.info(f'Best epoch: {best_epoch}, '
                         f'Best test acc: {best_acc: .4f}.')
 
-            # save model
+        # save model (every save_freq epochs, defaulting to val_freq, and at the end)
+        save_freq = opt['save_freq'] or opt['val_freq']
+        is_last_epoch = epoch == opt['num_epochs'] - 1
+        if (save_freq and epoch % save_freq == 0) or is_last_epoch:
             model.save_network(
                 f'{opt["path"]["models"]}/region_generation_epoch{epoch}.pth')
+            # written after the weights, so it never points to a missing checkpoint
+            model.save_training_state(state_path, epoch)
 
 
 if __name__ == '__main__':
