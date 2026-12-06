@@ -58,11 +58,14 @@ classifier have about 38.1 million parameters. Their forward pass is still
 needed, but their backward pass is skipped.
 This is an adaptation of Q3's boundary-branch idea, not PointRend.
 
-Compare these two runs on the same image-level validation split:
+An optional fine-tuning control is different from the before-training
+baseline. For a true before/after comparison, evaluate the **released ERLM
+checkpoint before training** and the selected boundary checkpoint on the same
+official test annotations:
 
 | Variant | Model and training change |
 | --- | --- |
-| `baseline` | Original model, fine-tuned with cross-entropy on the full training split |
+| `baseline` control | Original model, fine-tuned with cross-entropy on the full training split; this is not the before-training result |
 | `boundary` | Frozen original model plus the targeted boundary refiner |
 
 The `baseline` control selects `best.pth` by validation category-mean IoU; the
@@ -161,43 +164,34 @@ set `CKPT` to the printed path before training:
 !find /content/drive/MyDrive -maxdepth 4 -name 'region_generation_epoch60.pth' -print
 ```
 
-## Train the boundary refiner
+## Before/after boundary experiment
 
-Rerun the authenticated Git cell above to pull branch `Hoang`. Keep the
-released ERLM checkpoint in `CKPT`. If a `baseline` fine-tuning run has
-finished, retain its `best.pth` as a control. Run one epoch on the selected
-weak-category pairs and matched ordinary pairs:
+Rerun the authenticated Git cell above to pull branch `Hoang`. `CKPT` must
+point to the **released** `region_generation_epoch60.pth`, not a fine-tuned
+checkpoint. This one command first evaluates that checkpoint without training,
+then trains the boundary refiner for 3 epochs with batch size 4, then evaluates
+the selected checkpoint on the **same official test set**:
 
 ```python
 %cd /content/CS412-Fashion_Editing/code/TexFit
-!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
-    --variant boundary --output_dir {OUT}/small-boundary \
-    --epochs 1 --batch_size 4 --text_mode original
+!python experiments/run_boundary_comparison.py \
+    --data_root {DATA} --checkpoint {CKPT} \
+    --output_dir {OUT}/boundary-comparison --epochs 3 --batch_size 4
 ```
 
-The run writes `{OUT}/small-boundary/boundary/best.pth` after validation,
-along with `split.json`, `history.json`, and `best_metrics.json`. The `tqdm`
-bar shows training progress. Check `small_iou`, individual weak-category IoUs,
-and overall `category_iou` in validation. Evaluate the released checkpoint
-and selected refiner on the same unchanged official test set:
+The comparison table is in
+`{OUT}/boundary-comparison/comparison.md`; the complete machine-readable
+results are in `comparison.json`. `before/` and `after/` contain the individual
+test-pair predictions and full summaries. The training folder contains
+`boundary/best.pth`, `split.json`, `history.json`, and `best_metrics.json`.
+Validation chooses `best.pth` by small-category IoU; the official test set is
+only used for the before/after report. The table includes pair IoU, boundary
+IoU, mean IoU across all categories and weak categories, plus each category's
+IoU and boundary IoU. For a quick look in Colab:
 
 ```python
-!python experiments/evaluate_prompt_robustness.py \
-    --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
-    --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
-    --erlm_model_path {CKPT} --output_dir {OUT}/test/released \
-    --variant_names exact_dataset_prompt --batch_size 4
-
-!python experiments/evaluate_prompt_robustness.py \
-    --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
-    --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
-    --erlm_model_path {OUT}/small-boundary/boundary/best.pth \
-    --output_dir {OUT}/test/small-boundary \
-    --variant_names exact_dataset_prompt --batch_size 4 --boundary_refinement
+!cat {OUT}/boundary-comparison/comparison.md
 ```
 
-The summaries report pair IoU, category-mean IoU, the four weak categories,
-and three-pixel boundary IoU. Compare the same metrics for the ordinary
-fine-tuning control if its checkpoint exists. Inspect mask crops to see
-whether any gain really improves thin structures. For Stage II editing with
-the boundary checkpoint, pass `--erlm_boundary_refinement` to `pipeline.py`.
+For Stage II editing with the boundary checkpoint, pass
+`--erlm_boundary_refinement` to `pipeline.py`.
