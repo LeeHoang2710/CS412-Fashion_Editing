@@ -209,15 +209,17 @@ weak-category pairs and ordinary replay pairs:
     --seed 2023 --text_mode original
 ```
 
-Its best checkpoint is `{OUT}/baseline-matched/baseline/best.pth`. Evaluate it
-on the same official test annotations as the before/after boundary run:
+After the third epoch, the exact three-epoch checkpoint is
+`{OUT}/baseline-matched/baseline/last.pth`. The separate `best.pth` may be
+from an earlier epoch (epoch 2 in the previously reported run). Evaluate
+`last.pth` on the same official test annotations as the boundary run:
 
 ```python
 !python experiments/evaluate_prompt_robustness.py \
     --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
     --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
-    --erlm_model_path {OUT}/baseline-matched/baseline/best.pth \
-    --output_dir {OUT}/baseline-matched/test --variant_names exact_dataset_prompt \
+    --erlm_model_path {OUT}/baseline-matched/baseline/last.pth \
+    --output_dir {OUT}/baseline-matched/test-epoch3 --variant_names exact_dataset_prompt \
     --batch_size 4
 ```
 

@@ -189,6 +189,9 @@ def main():
             best_score = metrics[selection_metric]
             model.save_network(str(run_dir / 'best.pth'))
             (run_dir / 'best_metrics.json').write_text(json.dumps(record, indent=2))
+        # Keep the exact final epoch even when validation selected an earlier one.
+        model.save_network(str(run_dir / 'last.pth'))
+        (run_dir / 'last_metrics.json').write_text(json.dumps(record, indent=2))
         (run_dir / 'history.json').write_text(json.dumps(history, indent=2))
 
 
