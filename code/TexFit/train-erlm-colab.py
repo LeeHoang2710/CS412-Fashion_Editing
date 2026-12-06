@@ -58,6 +58,9 @@ def main():
                         help='Image-level fraction of the remaining training split for a quick pilot.')
     parser.add_argument('--target_only', action='store_true',
                         help='For q3_full, train only belt, bag, glasses, and sunglasses pairs.')
+    parser.add_argument('--matched_boundary_subset', action='store_true',
+                        help='For baseline, use the same weak-category plus ordinary replay '
+                             'training pairs as boundary, with the same seed and split.')
     parser.add_argument('--seed', type=int, default=2023)
     parser.add_argument('--text_mode', choices=('category_random', 'original'),
                         default='category_random')
@@ -72,6 +75,8 @@ def main():
         parser.error('--lr must be positive')
     if args.target_only and args.variant != 'q3_full':
         parser.error('--target_only requires --variant q3_full')
+    if args.matched_boundary_subset and args.variant != 'baseline':
+        parser.error('--matched_boundary_subset requires --variant baseline')
     if not args.checkpoint.is_file():
         parser.error(f'Checkpoint not found: {args.checkpoint}')
     for part in ('train_images', 'mask', 'mask_ann/train_ann_file.jsonl'):
@@ -111,7 +116,7 @@ def main():
         keep = set(train_images[:max(1, round(len(train_images) * args.train_fraction))])
         train_indices = [i for i in train_indices if train_dataset._image_fnames[i] in keep]
     weak_pairs = None
-    if args.variant == 'boundary':
+    if args.variant == 'boundary' or args.matched_boundary_subset:
         train_indices, weak_pairs = targeted_indices(train_dataset, train_indices, args.seed)
     elif args.target_only:
         train_indices = [i for i in train_indices
@@ -142,6 +147,7 @@ def main():
         'seed': args.seed,
         'train_fraction': args.train_fraction,
         'target_only': args.target_only,
+        'matched_boundary_subset': args.matched_boundary_subset,
         'target_categories': sorted(WEAK_CATEGORIES) if args.target_only else None,
         'weak_pairs': weak_pairs,
         'trainable_parameters': trainable_parameters,

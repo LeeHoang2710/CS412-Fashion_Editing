@@ -193,5 +193,39 @@ IoU and boundary IoU. For a quick look in Colab:
 !cat {OUT}/boundary-comparison/comparison.md
 ```
 
+## Three-epoch ERLM fine-tuning control
+
+To check whether training for three epochs explains the change, fine-tune the
+original ERLM **without** the boundary head on the same selected pairs as the
+boundary run. Use the same `DATA`, released `CKPT`, seed, text mode, batch size,
+and validation split. The `--matched_boundary_subset` option selects the same
+weak-category pairs and ordinary replay pairs:
+
+```python
+%cd /content/CS412-Fashion_Editing/code/TexFit
+!python train-erlm-colab.py --data_root {DATA} --checkpoint {CKPT} \
+    --variant baseline --matched_boundary_subset \
+    --output_dir {OUT}/baseline-matched --epochs 3 --batch_size 4 \
+    --seed 2023 --text_mode original
+```
+
+Its best checkpoint is `{OUT}/baseline-matched/baseline/best.pth`. Evaluate it
+on the same official test annotations as the before/after boundary run:
+
+```python
+!python experiments/evaluate_prompt_robustness.py \
+    --ann_file {DATA}/mask_ann/test_ann_file.jsonl \
+    --image_dir {DATA}/test_images --mask_dir {DATA}/mask \
+    --erlm_model_path {OUT}/baseline-matched/baseline/best.pth \
+    --output_dir {OUT}/baseline-matched/test --variant_names exact_dataset_prompt \
+    --batch_size 4
+```
+
+This is a matched-data and matched-epoch fine-tuning control. It updates the
+original ERLM encoder and decoder with cross-entropy; the boundary experiment
+freezes those weights and trains a new head with additional losses. Therefore,
+the comparison tests the complete training methods, not the boundary head in
+isolation.
+
 For Stage II editing with the boundary checkpoint, pass
 `--erlm_boundary_refinement` to `pipeline.py`.
