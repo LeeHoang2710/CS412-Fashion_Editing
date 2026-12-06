@@ -54,13 +54,16 @@ def split_by_image(dataset, val_fraction, seed):
     return train_idx, val_idx
 
 
-def build_loaders(opt, val_fraction=0.05, seed=2023, eval_batch_size=16,
+def build_loaders(opt, val_fraction=0.05, seed=2023, eval_batch_size=None,
                   max_train_pairs=None, max_val_pairs=None):
     """Train / validation (held-out train images) / test loaders.
 
     Training text follows `opt['own_text_prob']`; validation and test always
     use each pair's own sentence, as the evaluation script does.
+    `eval_batch_size` and `max_train_pairs` default to the config values.
     """
+    eval_batch_size = eval_batch_size or opt['eval_batch_size'] or 8
+    max_train_pairs = max_train_pairs or opt['max_train_pairs']
     common = dict(mask_dir=opt['mask_dir'], downsample_factor=2)
     train_full = DFMMSpotlight(
         img_dir=opt['train_img_dir'], ann_file=opt['train_ann_file'],
@@ -190,6 +193,10 @@ def evaluate(model, loader, variant='exact_dataset_prompt', boundary_px=3,
     if was_training:
         model.encoder.train()
         model.decoder.train()
+    if torch.cuda.is_available():
+        # fp32 eval activations are large; hand the cache back before
+        # training so it does not fragment GPU memory.
+        torch.cuda.empty_cache()
     return records, loss_sum / max(count, 1)
 
 
@@ -220,6 +227,61 @@ def summarize(records):
     overall['small_iou'] = float(np.mean(small)) if small else float('nan')
     overall['n_pairs'] = len(rows)
     return overall, per_category
+
+
+# Groups in the fine-grained report: the project goal (small items) plus the
+# four largest garment categories, to check they do not get worse.
+FOCUS_GROUPS = {
+    'all': None,
+    'small objects': SMALL_CATEGORIES,
+    'belt': ('belt',),
+    'bag': ('bag',),
+    'sunglasses': ('sunglasses',),
+    'shirt': ('shirt',),
+    'pants': ('pants',),
+    'outer clothing': ('outer clothing',),
+    'dress': ('dress',),
+}
+
+
+def group_metrics(records, groups=FOCUS_GROUPS):
+    """Pair-mean metrics per group, plus failure rate and worst-10% IoU."""
+    out = {}
+    for name, cats in groups.items():
+        rows = [r for r in records if r['category'] and
+                (cats is None or r['category'] in cats)]
+        if not rows:
+            continue
+        iou = np.array([r['iou'] for r in rows])
+        out[name] = {
+            'n': len(rows),
+            'iou': float(iou.mean()),
+            'boundary_iou': float(np.mean([r['boundary_iou'] for r in rows])),
+            'precision': float(np.mean([r['precision'] for r in rows])),
+            'recall': float(np.mean([r['recall'] for r in rows])),
+            'fail_rate': float((iou < 0.5).mean()),
+            'p10_iou': float(np.quantile(iou, 0.1)),
+        }
+    return out
+
+
+def format_group_report(groups, ref=None, title=''):
+    """Text table of `group_metrics`, with changes against `ref` if given."""
+    head = (f"{'group':<15}{'n':>6}{'IoU':>8}{'dIoU':>9}{'bIoU':>8}"
+            f"{'dbIoU':>9}{'P':>7}{'R':>7}{'fail%':>7}{'p10':>7}")
+    lines = [title, head] if title else [head]
+    for name, m in groups.items():
+        r = (ref or {}).get(name)
+
+        def delta(key):
+            return f'{m[key] - r[key]:+9.4f}' if r else f"{'':>9}"
+
+        lines.append(
+            f"{name:<15}{m['n']:>6}{m['iou']:>8.4f}{delta('iou')}"
+            f"{m['boundary_iou']:>8.4f}{delta('boundary_iou')}"
+            f"{m['precision']:>7.3f}{m['recall']:>7.3f}"
+            f"{100 * m['fail_rate']:>7.1f}{m['p10_iou']:>7.3f}")
+    return '\n'.join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -308,21 +370,38 @@ def format_metrics(m):
 
 def train(model, loaders, run_dir, num_epochs, select_metric='iou',
           log_every=50, max_steps_per_epoch=None, val_max_batches=None,
-          resume=True):
+          resume=True, test_each_epoch=True,
+          test_variants=('exact_dataset_prompt',), save_every_epoch=True):
     """Fine-tune with per-step and per-epoch logging.
 
+    With `test_each_epoch`, every epoch (and epoch 0, the starting
+    checkpoint) is also evaluated on `loaders['test']`, and a fine-grained
+    report (small items, main garments, change vs epoch 0) is logged. These
+    numbers are for reporting only: choosing an epoch by test score would
+    leak the test set, so report the last epoch.
+
     Files written to `run_dir`:
-      train.log          console log
-      steps.csv          loss, grad norm, lr, speed every `log_every` steps
+      train.log          console log, including the fine-grained test reports
+      steps.csv          loss (total / CE / Dice), grad norm, lr, speed
       epochs.csv         validation metrics per epoch (epoch 0 = start point)
+      test-epochs.csv    test metrics per epoch, overall and per focus group
       val-per-category/  per-category validation metrics per epoch (json)
+      test-per-category/ per-category and per-group test metrics (json)
+      test-records/      per-pair test results per epoch (jsonl)
       tb/                TensorBoard events
-      best.pth           best epoch by `select_metric` (eval-script format)
+      epoch-XXX.pth      weights after every epoch (eval-script format)
+      best.pth           best epoch by validation `select_metric`
       last-state.pth     weights + optimizer, for resuming after a disconnect
     """
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / 'val-per-category').mkdir(exist_ok=True)
+    test_loader = loaders.get('test') if test_each_epoch else None
+    if test_loader is not None:
+        (run_dir / 'test-per-category').mkdir(exist_ok=True)
+        (run_dir / 'test-records').mkdir(exist_ok=True)
+    if model.opt['cudnn_benchmark']:
+        torch.backends.cudnn.benchmark = True
     logger = setup_logger(run_dir)
     tb = _make_tb_writer(run_dir)
     state_path = run_dir / 'last-state.pth'
@@ -332,12 +411,12 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
         state = load_state(model, state_path)
         history, best = state['history'], state['best']
         start_epoch = state['epoch'] + 1
-        for name in ('steps.csv', 'epochs.csv'):
+        for name in ('steps.csv', 'epochs.csv', 'test-epochs.csv'):
             _drop_rows_after(run_dir / name, state['epoch'])
         logger.info(f'Resumed from {state_path} (epoch {state["epoch"]}).')
     else:
         # Fresh start: drop logs of an earlier attempt that never saved.
-        for name in ('steps.csv', 'epochs.csv'):
+        for name in ('steps.csv', 'epochs.csv', 'test-epochs.csv'):
             (run_dir / name).unlink(missing_ok=True)
 
     def run_validation(epoch, train_loss):
@@ -362,13 +441,66 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
                     f'{format_metrics(overall)}')
         return row
 
+    def test_file(epoch):
+        return run_dir / 'test-per-category' / f'epoch-{epoch:03d}.json'
+
+    def run_test(epoch):
+        """Test-set evaluation and fine-grained report for one epoch."""
+        row = {'epoch': epoch}
+        main = None
+        for v in test_variants:
+            records, _ = evaluate(model, test_loader, variant=v,
+                                  max_batches=val_max_batches,
+                                  desc=f'test e{epoch} {v}')
+            if main is None:
+                main = records
+                with open(run_dir / 'test-records' / f'epoch-{epoch:03d}.jsonl',
+                          'w') as handle:
+                    for r in records:
+                        handle.write(json.dumps(r) + '\n')
+            else:
+                row[f'iou_{v}'] = summarize(records)[0]['iou']
+        overall, per_category = summarize(main)
+        groups = group_metrics(main)
+        row.update({k: overall[k] for k in (*METRIC_KEYS, 'cat_miou')})
+        for name, m in groups.items():
+            key = name.replace(' ', '_')
+            row[f'iou_{key}'] = m['iou']
+            row[f'biou_{key}'] = m['boundary_iou']
+            row[f'fail_{key}'] = m['fail_rate']
+        _append_csv(run_dir / 'test-epochs.csv', row)
+        test_file(epoch).write_text(json.dumps(
+            {'overall': overall, 'groups': groups,
+             'per_category': per_category}, indent=2))
+        if tb:
+            for name, m in groups.items():
+                tb.add_scalar(f'test_iou/{name}', m['iou'], epoch)
+                tb.add_scalar(f'test_boundary_iou/{name}', m['boundary_iou'],
+                              epoch)
+            tb.flush()
+
+        ref = None
+        if epoch > 0 and test_file(0).exists():
+            ref = json.loads(test_file(0).read_text())['groups']
+        title = (f'[test e{epoch}] fine-grained'
+                 + (', d = change vs epoch 0 (starting checkpoint)'
+                    if ref else ''))
+        extra = ''.join(f' | IoU {v} {row[f"iou_{v}"]:.4f}'
+                        for v in test_variants[1:])
+        logger.info('\n' + format_group_report(groups, ref, title) + extra)
+
     if start_epoch == 1 and not history:
         logger.info(f'Train pairs {len(loaders["train"].dataset)}, '
                     f'val pairs {len(loaders["val"].dataset)}, '
-                    f'AMP {model.use_amp}, device {model.device}.')
+                    f'AMP {model.use_amp}, device {model.device}, '
+                    f'dice_weight {model.dice_weight}.')
         row = run_validation(0, float('nan'))
         best = {'epoch': 0, 'value': row[select_metric]}
         model.save_network(str(run_dir / 'best.pth'))
+    # Test the starting checkpoint, or an epoch whose test was cut off by a
+    # disconnect (the model holds that epoch's weights at this point).
+    if test_loader is not None and not test_file(start_epoch - 1).exists():
+        run_test(start_epoch - 1)
 
     from tqdm.auto import tqdm
     steps_per_epoch = len(loaders['train'])
@@ -380,6 +512,7 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
         model.encoder.train()
         model.decoder.train()
         losses, window, t0 = [], [], time.time()
+        parts = {'loss_ce': [], 'loss_dice': []}   # loss terms, per log window
         bar = tqdm(total=steps_per_epoch, desc=f'train e{epoch}')
         for step, data in enumerate(loaders['train'], start=1):
             if step > steps_per_epoch:
@@ -391,6 +524,9 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
                 logger.warning(f'non-finite loss at epoch {epoch} step {step}')
             losses.append(loss)
             window.append(loss)
+            for key in parts:
+                if key in model.log_dict:
+                    parts[key].append(model.log_dict[key].item())
             bar.update(1)
             bar.set_postfix(loss=f'{np.mean(window[-log_every:]):.4f}')
 
@@ -400,6 +536,8 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
                 row = {
                     'epoch': epoch, 'step': step, 'global_step': global_step,
                     'loss': float(np.mean(window)),
+                    **{key: float(np.mean(v)) if v else float('nan')
+                       for key, v in parts.items()},
                     'grad_norm': float(grad_norm) if grad_norm is not None
                     else float('nan'),
                     'lr': lr,
@@ -413,7 +551,12 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
                     tb.add_scalar('train/grad_norm', row['grad_norm'],
                                   global_step)
                     tb.add_scalar('train/lr', lr, global_step)
+                    for key in parts:
+                        if parts[key]:
+                            tb.add_scalar(f'train/{key}', row[key],
+                                          global_step)
                 window, t0 = [], time.time()
+                parts = {key: [] for key in parts}
         bar.close()
 
         train_loss = float(np.mean(losses))
@@ -423,6 +566,10 @@ def train(model, loaders, run_dir, num_epochs, select_metric='iou',
             model.save_network(str(run_dir / 'best.pth'))
             logger.info(f'  new best {select_metric} = {best["value"]:.4f}')
         save_state(model, state_path, epoch, best, history)
+        if save_every_epoch:
+            model.save_network(str(run_dir / f'epoch-{epoch:03d}.pth'))
+        if test_loader is not None:
+            run_test(epoch)
 
     logger.info(f'Done. Best {select_metric} {best["value"]:.4f} '
                 f'at epoch {best["epoch"]} -> {run_dir / "best.pth"}')

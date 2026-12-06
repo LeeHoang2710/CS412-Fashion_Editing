@@ -1,6 +1,7 @@
 # Fine-tune the official ERLM with FiLM text conditioning (proposal A1).
 # Starts from region_generation_epoch60.pth; FiLM layers are zero-initialised,
 # so the model starts exactly at the official checkpoint.
+# Sized for a Colab T4 (15 GB): batch 4 + fp16 AMP uses about 5 GB in training.
 name: region-gen-film-ft
 use_tb_logger: false
 debug_path: False
@@ -8,8 +9,10 @@ set_CUDA_VISIBLE_DEVICES: True
 gpu_ids: [0]
 
 # dataset configs (Colab: dataset unzipped to local disk, not read from Drive)
-batch_size: 8
-num_workers: 2
+batch_size: 4             # 8 runs out of memory on a T4
+eval_batch_size: 8        # validation / test run in fp32
+num_workers: 2            # Colab has 2 CPU cores
+max_train_pairs: ~        # e.g. 8000 for a ~2.5x shorter epoch (random subset)
 mask_dir: /content/DFMM-Spotlight/mask
 train_img_dir: /content/DFMM-Spotlight/train_images
 test_img_dir: /content/DFMM-Spotlight/test_images
@@ -41,13 +44,18 @@ pretrained_model_path: checkpoints/region_generation_epoch60.pth
 lr: !!float 1e-5          # pretrained UNet (encoder + decoder) and FCN head
 new_param_lr_mult: 10     # FiLM layers train at 1e-4
 grad_clip: 1.0
+# loss = cross-entropy + dice_weight * Dice (per-sample, so small items
+# count as much as large garments). 0 = cross-entropy only (official).
+dice_weight: 1.0
+amp: true                 # fp16 mixed precision (CUDA only)
+cudnn_benchmark: true     # fixed 256x512 input, lets cuDNN pick the fastest kernels
 
 # training configs
-val_freq: 4               # also validates and saves at the last epoch
-print_freq: 100
-weight_decay: 0
-manual_seed: 2023
-num_epochs: 8
+num_epochs: 3
 lr_decay: step
 gamma: 0.1
-step: 6
+step: 2                   # lr x0.1 for the last epoch
+weight_decay: 0
+manual_seed: 2023
+val_freq: 1               # train_erlm.py only; the notebook validates every epoch
+print_freq: 100

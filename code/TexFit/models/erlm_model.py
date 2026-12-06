@@ -12,6 +12,7 @@ from models.archs.fcn_arch import FCNHead
 from models.archs.unet_arch import AttrUNet
 from models.losses.accuracy import accuracy
 from models.losses.cross_entropy_loss import CrossEntropyLoss
+from models.losses.dice_loss import DiceLoss
 
 logger = logging.getLogger('base')
 
@@ -77,6 +78,10 @@ class ERLM():
             weight_decay=self.opt['weight_decay'])
         self.log_dict = OrderedDict()
         self.entropy_loss = CrossEntropyLoss().to(self.device)
+        # Optional per-sample Dice term (config `dice_weight`, 0 = off) so
+        # small items count as much as large garments.
+        self.dice_weight = float(self.opt['dice_weight'] or 0.0)
+        self.dice_loss = DiceLoss().to(self.device)
 
         # Mixed precision (fp16 autocast + loss scaling), CUDA only.
         self.use_amp = bool(self.opt['amp']) and self.device.type == 'cuda'
@@ -104,7 +109,11 @@ class ERLM():
                             dtype=torch.float16, enabled=self.use_amp):
             self.text_enc = self.encoder(self.image, self.text)
             self.seg_logits = self.decoder(self.text_enc)
-            loss = self.entropy_loss(self.seg_logits.float(), self.mask)
+            loss_ce = self.entropy_loss(self.seg_logits.float(), self.mask)
+            loss = loss_ce
+            if self.dice_weight > 0:
+                loss_dice = self.dice_loss(self.seg_logits, self.mask)
+                loss = loss + self.dice_weight * loss_dice
 
         self.optimizer.zero_grad()
         self.scaler.scale(loss).backward()
@@ -118,6 +127,9 @@ class ERLM():
         self.scaler.update()
 
         self.log_dict['loss_total'] = loss.detach()
+        self.log_dict['loss_ce'] = loss_ce.detach()
+        if self.dice_weight > 0:
+            self.log_dict['loss_dice'] = loss_dice.detach()
         if grad_norm is not None:
             self.log_dict['grad_norm'] = grad_norm.detach()
 

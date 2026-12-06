@@ -1,0 +1,50 @@
+{
+  "run": "region-gen-film-ft-e4",
+  "epoch": 1,
+  "checkpoint": "/content/drive/MyDrive/CS412/runs/region-gen-film-ft-e4/epoch-001.pth",
+  "overall": {
+    "official": {
+      "iou": 0.9193786339905018,
+      "cat_miou": 0.9107414178575495,
+      "small_iou": 0.8117151173778074,
+      "boundary_iou": 0.749696268944467,
+      "precision": 0.9554403890772568,
+      "recall": 0.9531549828546285,
+      "dice": 0.9487297942087232,
+      "IoU category_only": 0.9146374427085311,
+      "drop category_only": 0.0047411912819707025,
+      "IoU natural_instruction": 0.89893740499276,
+      "drop natural_instruction": 0.02044122899774181
+    },
+    "epoch 1": {
+      "iou": 0.9189553489344431,
+      "cat_miou": 0.9104056895925099,
+      "small_iou": 0.8108696648699003,
+      "boundary_iou": 0.7477874816246949,
+      "precision": 0.957370441285632,
+      "recall": 0.9509422545930222,
+      "dice": 0.9487105656219749,
+      "IoU category_only": 0.9049145338410657,
+      "drop category_only": 0.014040815093377401,
+      "IoU natural_instruction": 0.8469908290378015,
+      "drop natural_instruction": 0.07196451989664154
+    },
+    "delta": {
+      "iou": -0.0004232850560587087,
+      "cat_miou": -0.000335728265039581,
+      "small_iou": -0.0008454525079071296,
+      "boundary_iou": -0.001908787319772065,
+      "precision": 0.0019300522083751659,
+      "recall": -0.002212728261606345,
+      "dice": -1.922858674829886e-05,
+      "IoU category_only": -0.009722908867465407,
+      "drop category_only": 0.009299623811406699,
+      "IoU natural_instruction": -0.05194657595495844,
+      "drop natural_instruction": 0.05152329089889973
+    }
+  },
+  "iou_delta_ci95": [
+    -0.0015670969472433753,
+    0.0006854273295493974
+  ]
+}
