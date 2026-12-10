@@ -1,0 +1,172 @@
+{
+  "num_annotation_rows": 2379,
+  "device": "cuda",
+  "overall": {
+    "exact_dataset_prompt": {
+      "iou": 0.91929,
+      "boundary_iou": 0.74789,
+      "precision": 0.95272,
+      "recall": 0.95594,
+      "pred_area_fraction": 0.0745,
+      "gt_area_fraction": 0.07446
+    }
+  },
+  "by_category": {
+    "exact_dataset_prompt": {
+      "shirt": {
+        "iou": 0.91381,
+        "boundary_iou": 0.72459,
+        "precision": 0.94651,
+        "recall": 0.95904,
+        "pred_area_fraction": 0.07022,
+        "gt_area_fraction": 0.06986
+      },
+      "pants": {
+        "iou": 0.93682,
+        "boundary_iou": 0.78638,
+        "precision": 0.96403,
+        "recall": 0.96214,
+        "pred_area_fraction": 0.07106,
+        "gt_area_fraction": 0.07109
+      },
+      "T-shirt": {
+        "iou": 0.94918,
+        "boundary_iou": 0.76151,
+        "precision": 0.97812,
+        "recall": 0.9698,
+        "pred_area_fraction": 0.07762,
+        "gt_area_fraction": 0.0783
+      },
+      "trousers": {
+        "iou": 0.94946,
+        "boundary_iou": 0.80376,
+        "precision": 0.97337,
+        "recall": 0.9733,
+        "pred_area_fraction": 0.09148,
+        "gt_area_fraction": 0.09168
+      },
+      "belt": {
+        "iou": 0.67496,
+        "boundary_iou": 0.57822,
+        "precision": 0.76577,
+        "recall": 0.80804,
+        "pred_area_fraction": 0.02514,
+        "gt_area_fraction": 0.02502
+      },
+      "outer clothing": {
+        "iou": 0.91151,
+        "boundary_iou": 0.71213,
+        "precision": 0.95301,
+        "recall": 0.95293,
+        "pred_area_fraction": 0.09172,
+        "gt_area_fraction": 0.09262
+      },
+      "sweater": {
+        "iou": 0.88327,
+        "boundary_iou": 0.68627,
+        "precision": 0.9268,
+        "recall": 0.94146,
+        "pred_area_fraction": 0.06572,
+        "gt_area_fraction": 0.06639
+      },
+      "upper clothing": {
+        "iou": 0.9209,
+        "boundary_iou": 0.72923,
+        "precision": 0.95181,
+        "recall": 0.96513,
+        "pred_area_fraction": 0.06213,
+        "gt_area_fraction": 0.0607
+      },
+      "lower clothing": {
+        "iou": 0.96853,
+        "boundary_iou": 0.81366,
+        "precision": 0.98454,
+        "recall": 0.98348,
+        "pred_area_fraction": 0.0759,
+        "gt_area_fraction": 0.07603
+      },
+      "shorts": {
+        "iou": 0.93235,
+        "boundary_iou": 0.76271,
+        "precision": 0.96282,
+        "recall": 0.95952,
+        "pred_area_fraction": 0.03484,
+        "gt_area_fraction": 0.03496
+      },
+      "bag": {
+        "iou": 0.7955,
+        "boundary_iou": 0.66181,
+        "precision": 0.89603,
+        "recall": 0.85239,
+        "pred_area_fraction": 0.02421,
+        "gt_area_fraction": 0.02492
+      },
+      "sunglasses": {
+        "iou": 0.87434,
+        "boundary_iou": 0.79777,
+        "precision": 0.93622,
+        "recall": 0.93236,
+        "pred_area_fraction": 0.00282,
+        "gt_area_fraction": 0.00284
+      },
+      "tank shirt": {
+        "iou": 0.94374,
+        "boundary_iou": 0.76714,
+        "precision": 0.96291,
+        "recall": 0.97886,
+        "pred_area_fraction": 0.0514,
+        "gt_area_fraction": 0.05069
+      },
+      "tank top": {
+        "iou": 0.94226,
+        "boundary_iou": 0.75774,
+        "precision": 0.96667,
+        "recall": 0.97172,
+        "pred_area_fraction": 0.05291,
+        "gt_area_fraction": 0.05321
+      },
+      "dress": {
+        "iou": 0.95461,
+        "boundary_iou": 0.76205,
+        "precision": 0.97094,
+        "recall": 0.9796,
+        "pred_area_fraction": 0.13623,
+        "gt_area_fraction": 0.13488
+      },
+      "glasses": {
+        "iou": 0.90675,
+        "boundary_iou": 0.83961,
+        "precision": 0.96549,
+        "recall": 0.93787,
+        "pred_area_fraction": 0.00323,
+        "gt_area_fraction": 0.0033
+      },
+      "rompers": {
+        "iou": 0.97081,
+        "boundary_iou": 0.79682,
+        "precision": 0.98079,
+        "recall": 0.98962,
+        "pred_area_fraction": 0.13956,
+        "gt_area_fraction": 0.13848
+      },
+      "skirt": {
+        "iou": 0.96582,
+        "boundary_iou": 0.77705,
+        "precision": 0.98563,
+        "recall": 0.97972,
+        "pred_area_fraction": 0.091,
+        "gt_area_fraction": 0.0915
+      }
+    }
+  },
+  "latency_ms_per_pair": {
+    "exact_dataset_prompt": 93.41
+  },
+  "erlm_parameters": 38158213,
+  "category_mean_iou": {
+    "exact_dataset_prompt": 0.91081
+  },
+  "small_category_mean_iou": {
+    "exact_dataset_prompt": 0.81289
+  }
+}

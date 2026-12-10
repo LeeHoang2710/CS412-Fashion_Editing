@@ -1,0 +1,4 @@
+run,description,test_pairs,pair_iou,pair_boundary_iou,category_mean_iou,weak_category_mean_iou,weak_category_mean_boundary_iou
+released,"Released ERLM checkpoint, no fine-tuning",2379,0.91938,0.7497,0.91074,0.81171,0.71964
+baseline-epoch3,ERLM fine-tuned for three epochs without a boundary head,2379,0.91492,0.74345,0.9065,0.80716,0.71299
+boundary-epoch3,Frozen ERLM plus boundary head fine-tuned for three epochs,2379,0.91929,0.74789,0.91081,0.81289,0.71935
