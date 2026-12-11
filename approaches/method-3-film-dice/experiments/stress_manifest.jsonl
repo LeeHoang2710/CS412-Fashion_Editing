@@ -1,0 +1,36 @@
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_color_material","expected_region":"upper clothing","text_prompt":"white short-sleeve cotton shirt"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_color_material","expected_region":"upper clothing","text_prompt":"red cotton short-sleeve T-shirt"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_garment","expected_region":"upper clothing","text_prompt":"blue denim jacket"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_material","expected_region":"upper clothing","text_prompt":"black leather jacket"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_material","expected_region":"upper clothing","text_prompt":"green wool sweater"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"upper_color_material","expected_region":"upper clothing","text_prompt":"denim gray upper clothing"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"lower_color","expected_region":"lower clothing","text_prompt":"pink long trousers"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"lower_pattern","expected_region":"lower clothing","text_prompt":"striped cotton long pants"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"lower_material","expected_region":"lower clothing","text_prompt":"denim blue lower clothing"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"lower_garment","expected_region":"lower clothing","text_prompt":"black shorts"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"lower_garment","expected_region":"lower clothing","text_prompt":"red pleated skirt"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"accessory","expected_region":"accessory","text_prompt":"brown belt"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"accessory","expected_region":"accessory","text_prompt":"red shoulder bag"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"accessory","expected_region":"accessory","text_prompt":"black sunglasses"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"ood","expected_region":"out of scope","text_prompt":"white sneakers"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"ood","expected_region":"out of scope","text_prompt":"blue baseball cap"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"ood","expected_region":"out of scope","text_prompt":"curly blond hair"}
+{"split":"male","image_path":"examples/MEN-Denim-id_00000089-03_7_additional.png","category":"ood","expected_region":"out of scope","text_prompt":"rainy city background"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"dress_color_style","expected_region":"dress","text_prompt":"cotton green sleeveless dress"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"dress_pattern","expected_region":"dress","text_prompt":"floral cotton dress"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"dress_material","expected_region":"dress","text_prompt":"gray sleeveless chiffon dress"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"dress_style","expected_region":"dress","text_prompt":"red long-sleeve dress"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"upper_garment","expected_region":"upper clothing","text_prompt":"black leather jacket"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"upper_garment","expected_region":"upper clothing","text_prompt":"blue denim jacket"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"lower_color","expected_region":"lower clothing","text_prompt":"pink trousers"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"lower_garment","expected_region":"lower clothing","text_prompt":"black skirt"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"lower_pattern","expected_region":"lower clothing","text_prompt":"striped pants"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"accessory","expected_region":"accessory","text_prompt":"red bag"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"accessory","expected_region":"accessory","text_prompt":"pink bag"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"accessory","expected_region":"accessory","text_prompt":"magenta bag"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"accessory","expected_region":"accessory","text_prompt":"black sunglasses"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"accessory","expected_region":"accessory","text_prompt":"brown belt"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"ood","expected_region":"out of scope","text_prompt":"white sneakers"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"ood","expected_region":"out of scope","text_prompt":"red hat"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"ood","expected_region":"out of scope","text_prompt":"blonde hair"}
+{"split":"female","image_path":"examples/WOMEN-Rompers_Jumpsuits-id_00001211-02_1_front.png","category":"ood","expected_region":"out of scope","text_prompt":"beach background"}

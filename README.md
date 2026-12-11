@@ -6,7 +6,8 @@ Course project based on [TexFit: Text-Driven Fashion Image Editing with Diffusio
 
 ```text
 CS412-Fashion_Editing/
-├── code/TexFit/
+├── approaches/                # One runnable copy of code/TexFit per method (see approaches/README.md)
+├── code/TexFit/                # Baseline: unmodified TexFit + our evaluation scripts
 │   ├── configs/                 # ERLM and diffusion configuration
 │   ├── dataset/                 # DFMM-Spotlight dataset loaders
 │   ├── examples/                # Small official example inputs
@@ -15,6 +16,7 @@ CS412-Fashion_Editing/
 │   ├── pipeline.py              # End-to-end editing inference
 │   ├── train_erlm.py            # Stage-I training
 │   └── train_texfit.py          # Stage-II training
+├── results/                    # Saved evaluation outputs, one folder per run
 └── README.md
 ```
 

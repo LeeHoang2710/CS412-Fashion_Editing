@@ -1,0 +1,10 @@
+__pycache__/
+.cache/
+experiments/*
+!experiments/*.py
+!experiments/*.jsonl
+!experiments/*.md
+!experiments/*.ipynb
+tb_logger/*
+sd-model-finetuned/*
+*.pth

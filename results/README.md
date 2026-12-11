@@ -1,6 +1,6 @@
 # ERLM experiment results
 
-This directory contains saved **results only**. Model and training code remain on their respective branches.
+This directory contains saved **results only**. The code for each method is in [`../approaches/`](../approaches/).
 
 | Source branch | Result location | What was evaluated |
 | --- | --- | --- |
